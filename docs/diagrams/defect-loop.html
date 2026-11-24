@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>缺陷与验收闭环 · 当前技能实现</title>
+<style>
+  :root {
+    --bg: #f6f5f1;
+    --surface: #ffffff;
+    --ink: #1b1b19;
+    --muted: #6d6a62;
+    --line: #dedad0;
+    --accent: #2f6b4f;
+    --accent-soft: #e7f0ea;
+    --warn: #a8571b;
+    --warn-soft: #fbf0e4;
+    --stop: #8a3b3b;
+    --stop-soft: #f8eaea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #171716;
+      --surface: #1f1f1d;
+      --ink: #ecebe6;
+      --muted: #a39f95;
+      --line: #34332f;
+      --accent: #7fc3a2;
+      --accent-soft: #203027;
+      --warn: #e0a06a;
+      --warn-soft: #2e2418;
+      --stop: #e59a9a;
+      --stop-soft: #2e1d1d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 48px 24px 72px;
+    background: var(--bg); color: var(--ink);
+    font: 15px/1.65 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif;
+  }
+  main { max-width: 980px; margin: 0 auto; }
+  header { margin-bottom: 36px; }
+  .kicker {
+    font-size: 12px; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  h1 { font-size: 30px; line-height: 1.25; margin: 0 0 12px; letter-spacing: -.01em; }
+  .lede { color: var(--muted); max-width: 66ch; margin: 0; }
+  section { margin-top: 44px; }
+  h2 {
+    font-size: 13px; letter-spacing: .14em; text-transform: uppercase;
+    color: var(--muted); margin: 0 0 16px; font-weight: 600;
+  }
+  .panel {
+    background: var(--surface); border: 1px solid var(--line);
+    border-radius: 14px; padding: 24px;
+  }
+  svg { display: block; width: 100%; height: auto; }
+  .node-title { font-size: 14px; font-weight: 650; }
+  .node-sub { font-size: 11px; }
+  .edge-label { font-size: 11px; fill: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 11px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; letter-spacing: .06em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  code {
+    font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: var(--accent-soft); color: var(--accent);
+    padding: 1px 6px; border-radius: 5px;
+  }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 16px; }
+  .note {
+    border-left: 3px solid var(--accent); background: var(--accent-soft);
+    padding: 14px 16px; border-radius: 0 10px 10px 0; font-size: 13.5px;
+  }
+  .note.warn { border-color: var(--warn); background: var(--warn-soft); }
+  .note.stop { border-color: var(--stop); background: var(--stop-soft); }
+  .yes { color: var(--accent); font-weight: 600; }
+  .no { color: var(--muted); }
+  .owner { color: var(--warn); font-weight: 600; }
+  footer { margin-top: 44px; color: var(--muted); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="kicker">Herdr 团队协作技能 · 当前实现</div>
+    <h1>缺陷与验收闭环</h1>
+    <p class="lede">
+      问题从发现到关闭只有一条路径：状态由指定角色推进，每一步都留下证据。
+      聊天只负责通知，结论必须写回任务或交付记录。
+    </p>
+  </header>
+
+  <section>
+    <h2>状态流转</h2>
+    <div class="panel">
+      <svg viewBox="0 0 920 400" role="img" aria-label="缺陷状态流转图">
+        <defs>
+          <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--muted)"/>
+          </marker>
+          <marker id="arrowGood" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--accent)"/>
+          </marker>
+          <marker id="arrowWarn" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--warn)"/>
+          </marker>
+          <marker id="arrowStop" viewBox="0 0 10 10" refX="9" refY="5"
+                  markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--stop)"/>
+          </marker>
+        </defs>
+
+        <!-- todo -->
+        <rect x="24" y="64" width="168" height="76" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+        <text x="108" y="94" text-anchor="middle" class="node-title" fill="var(--ink)">todo</text>
+        <text x="108" y="115" text-anchor="middle" class="node-sub" fill="var(--muted)">已提单，待修复</text>
+
+        <!-- done -->
+        <rect x="256" y="64" width="168" height="76" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+        <text x="340" y="94" text-anchor="middle" class="node-title" fill="var(--ink)">done</text>
+        <text x="340" y="115" text-anchor="middle" class="node-sub" fill="var(--muted)">已修复并部署，待验收</text>
+
+        <!-- resolve -->
+        <rect x="488" y="64" width="168" height="76" rx="12" fill="var(--accent-soft)" stroke="var(--accent)"/>
+        <text x="572" y="94" text-anchor="middle" class="node-title" fill="var(--accent)">resolve</text>
+        <text x="572" y="115" text-anchor="middle" class="node-sub" fill="var(--accent)">指定构建上复验通过</text>
+
+        <!-- reopen -->
+        <rect x="256" y="236" width="168" height="76" rx="12" fill="var(--surface)" stroke="var(--warn)"/>
+        <text x="340" y="266" text-anchor="middle" class="node-title" fill="var(--warn)">reopen</text>
+        <text x="340" y="287" text-anchor="middle" class="node-sub" fill="var(--warn)">复验未通过</text>
+
+        <!-- block -->
+        <rect x="24" y="236" width="168" height="76" rx="12" fill="var(--surface)" stroke="var(--line)"/>
+        <text x="108" y="266" text-anchor="middle" class="node-title" fill="var(--ink)">block</text>
+        <text x="108" y="287" text-anchor="middle" class="node-sub" fill="var(--muted)">账号 / 数据 / 设备缺失</text>
+
+        <!-- reject -->
+        <rect x="720" y="236" width="176" height="76" rx="12" fill="var(--surface)" stroke="var(--stop)"/>
+        <text x="808" y="266" text-anchor="middle" class="node-title" fill="var(--stop)">reject</text>
+        <text x="808" y="287" text-anchor="middle" class="node-sub" fill="var(--stop)">业务口径裁定非缺陷</text>
+
+        <!-- edges -->
+        <line x1="192" y1="102" x2="250" y2="102" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <text x="221" y="92" text-anchor="middle" class="edge-label">研发修复</text>
+
+        <line x1="424" y1="102" x2="482" y2="102" stroke="var(--accent)" stroke-width="1.8" marker-end="url(#arrowGood)"/>
+        <text x="453" y="92" text-anchor="middle" class="edge-label">测试复验通过</text>
+
+        <path d="M424,126 L424,150 Q424,164 410,164 L370,164 Q356,164 356,178 L356,232"
+              fill="none" stroke="var(--warn)" stroke-width="1.5" marker-end="url(#arrowWarn)"/>
+        <text x="396" y="186" class="edge-label">复验失败</text>
+
+        <path d="M340,232 L340,196 Q340,180 354,180 L354,172"
+              fill="none" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <text x="300" y="212" class="edge-label">再修</text>
+
+
+        <path d="M108,236 L108,200 Q108,186 122,186 L150,186 Q164,186 164,172 L164,150"
+              fill="none" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#arrow)"/>
+        <text x="122" y="212" class="edge-label">条件解除</text>
+
+        <line x1="424" y1="164" x2="716" y2="252" stroke="var(--stop)" stroke-width="1.5" marker-end="url(#arrowStop)"/>
+        <text x="596" y="196" class="edge-label">业务裁定</text>
+        <line x1="656" y1="102" x2="714" y2="102" stroke="var(--muted)" stroke-width="1.5" stroke-dasharray="4 4"/>
+        <text x="700" y="88" text-anchor="middle" class="edge-label">可选沉淀用例</text>
+      </svg>
+    </div>
+  </section>
+
+  <section>
+    <h2>谁可以推进到哪个状态</h2>
+    <div class="panel">
+      <table>
+        <thead>
+          <tr><th>状态</th><th>测试</th><th>研发</th><th>技术负责人 / 项目经理</th><th>用户</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><code>todo</code></td><td class="yes">建立</td><td class="no">—</td><td class="no">—</td><td class="no">—</td></tr>
+          <tr><td><code>done</code></td><td class="no">—</td><td class="yes">只能转到这里</td><td class="no">—</td><td class="no">—</td></tr>
+          <tr><td><code>resolve</code></td><td class="yes">唯一有权</td><td class="no">不得自改</td><td class="no">—</td><td class="no">—</td></tr>
+          <tr><td><code>reopen</code></td><td class="yes">唯一有权</td><td class="no">—</td><td class="no">—</td><td class="no">—</td></tr>
+          <tr><td><code>block</code></td><td class="yes">可转</td><td class="yes">可转</td><td class="owner">协调解除</td><td class="no">—</td></tr>
+          <tr><td><code>reject</code></td><td class="no">不得单独</td><td class="no">不得单独</td><td class="no">—</td><td class="yes">或授权业务角色</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>每个状态必须带的证据</h2>
+    <div class="panel">
+      <table>
+        <tbody>
+          <tr><td><code>todo</code></td><td>失败步骤、预期与实际、环境与构建、日志或截图</td></tr>
+          <tr><td><code>done</code></td><td>修复版本或 commit、部署环境、自测命令与结果</td></tr>
+          <tr><td><code>resolve</code></td><td>复验构建版本、复验证据、关联的原失败记录</td></tr>
+          <tr><td><code>reopen</code></td><td>失败点、复现路径、与首次失败的差异</td></tr>
+          <tr><td><code>block</code></td><td>缺少的前置条件、解除条件、影响范围</td></tr>
+          <tr><td><code>reject</code></td><td>裁定人、业务口径、依据链接</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>三条硬性约束</h2>
+    <div class="grid">
+      <div class="note">
+        <strong>归因先行</strong><br>
+        提单前先分清环境、账号数据、配置、脚本失效和真实代码缺陷。
+        不是代码问题的，测试自行纠正重跑并写回结论，不交给研发。
+      </div>
+      <div class="note">
+        <strong>复验绑版本</strong><br>
+        核对实际部署版本等于修复版本；不一致不得通过，转为
+        <code>block</code> 或 <code>reopen</code> 并说明。
+      </div>
+      <div class="note warn">
+        <strong>部分执行不等于通过</strong><br>
+        没跑到的步骤要标跳过原因。
+      </div>
+      <div class="note stop">
+        <strong>关闭权分离</strong><br>
+        研发不能自己宣布修好；<code>reject</code> 只能由你或你授权的业务口径角色裁定。
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <h2>闭环出口</h2>
+    <div class="panel">
+      <table>
+        <tbody>
+          <tr><td>单项 <code>resolve</code></td><td>在原需求或交付记录绑定版本与证据；可选沉淀为回归用例，不强制新建存储</td></tr>
+          <tr><td>连续 <code>reopen</code></td><td>两次以上或同一失败反复出现，升级技术负责人判断是否设计或范围问题</td></tr>
+          <tr><td>纯口径争议</td><td>交给你裁定，不以聊天结论代替记录</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>与既有协作规则的关系</h2>
+    <div class="panel">
+      <table>
+        <thead><tr><th>环节</th><th>现状</th></tr></thead>
+        <tbody>
+          <tr><td>测试发现问题</td><td>直接找研发，附复现与证据，不逐条上报</td></tr>
+          <tr><td>研发修复</td><td>只转 <code>done</code>，附版本与自测结果</td></tr>
+          <tr><td>测试验收</td><td>按原步骤与指定构建复验，给 <code>resolve</code> 或 <code>reopen</code></td></tr>
+          <tr><td>向项目经理</td><td>只报影响级摘要：状态、风险与影响、需决策项、证据链接</td></tr>
+          <tr><td>需要你决定</td><td>责任角色直接问你，按决策请求模板自包含说明</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    来源：herdr-agent-orchestration skill · references/collaboration.md「缺陷与验收闭环」。
+    状态与证据写进既有任务或交付记录；消息只用于通知。
+  </footer>
+</main>
+</body>
+</html>

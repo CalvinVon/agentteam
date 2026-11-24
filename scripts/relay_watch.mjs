@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Node 20+. Read-only hc observations; stdout reminders never acknowledge reports.
 import { execFile, spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
@@ -320,7 +321,9 @@ export async function watch(options, { stdout = process.stdout, stderr = process
 }
 
 const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--stall <seconds, default 600, 0 disables>] [--expect-label <key=value>] [--hc <path>]';
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+const self = realpathSync(fileURLToPath(import.meta.url));
+const invoked = process.argv[1] ? realpathSync(process.argv[1]) : null;
+if (invoked && self === invoked) {
   if (process.argv.slice(2).some(flag => flag === '--help' || flag === '-h')) {
     process.stdout.write(`${usage}\n`);
   } else {

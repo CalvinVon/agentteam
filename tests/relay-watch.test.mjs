@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, readFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -276,4 +276,19 @@ test('a status change restarts the full stall interval', async t => {
     events: [{ delay: 250, line: event('idle', 2, 20) }] });
   const { stdout } = await mock.run('--stall', '0.4', '--for', '0.65');
   assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 0);
+});
+
+test('runs when invoked through a symlinked skill path', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'relay-link-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const link = join(dir, 'relay_watch.mjs');
+  await symlink(script, link);
+  const result = await new Promise(resolve => {
+    const child = spawn(process.execPath, [link, '--help']);
+    let stdout = '';
+    child.stdout.on('data', chunk => { stdout += chunk; });
+    child.once('close', code => resolve({ stdout, code }));
+  });
+  assert.equal(result.code, 0);
+  assert.match(result.stdout, /Usage: relay_watch\.mjs/);
 });

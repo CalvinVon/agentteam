@@ -49,6 +49,13 @@ ln -s "$PWD/herdr-agent-orchestration" ~/.agents/skills/herdr-agent-orchestratio
 | `docs/pitfalls.md` | 已知的坑与对应修法 |
 | `docs/diagrams/` | 缺陷闭环与消息驱动机制图 |
 
+## 延伸阅读
+
+- [协作规则复盘](docs/solutions/2026-11-24-agent-team-collaboration-retrospective.md)：这些规则是怎么被真实失败逼出来的
+- [Agent 状态语义](docs/solutions/2026-11-24-agent-state-semantics.md)：`done`、`blocked`、等待与漏报
+- [Herdr App mod 经验](docs/solutions/2026-11-24-herdr-app-mod-practices.md)：抽屉、悬停、渲染与验证
+- [已知的坑](docs/pitfalls.md)
+
 ## 设计取舍
 
 - 不让项目经理成为唯一沟通口：技术问题归技术负责人，成员直接协作。

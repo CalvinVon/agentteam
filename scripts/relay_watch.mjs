@@ -259,7 +259,12 @@ export async function watch(options, { stdout = process.stdout, stderr = process
   return { ...counts, reason: reason ?? 'stream_end', exitCode };
 }
 
+const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--expect-label <key=value>] [--hc <path>]';
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  try { process.exitCode = (await watch(parseArgs(process.argv.slice(2)))).exitCode; }
-  catch (error) { process.stderr.write(`[relay] ${error.message}\n`); process.exitCode = 2; }
+  if (process.argv.slice(2).some(flag => flag === '--help' || flag === '-h')) {
+    process.stdout.write(`${usage}\n`);
+  } else {
+    try { process.exitCode = (await watch(parseArgs(process.argv.slice(2)))).exitCode; }
+    catch (error) { process.stderr.write(`[relay] ${error.message}\n`); process.exitCode = 2; }
+  }
 }

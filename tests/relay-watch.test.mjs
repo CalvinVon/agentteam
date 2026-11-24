@@ -87,9 +87,9 @@ test('normalizeEvent tolerates wrappers, missing fields and string/object status
 });
 
 test('arguments use environment/defaults and validate inputs', () => {
-  assert.deepEqual(parseArgs([], { HC_TERMINAL_ID: 't1' }), { parent: 't1', seconds: 900, stall: 0, hc: 'hc', expectLabel: null });
+  assert.deepEqual(parseArgs([], { HC_TERMINAL_ID: 't1' }), { parent: 't1', seconds: 900, stall: 600, hc: 'hc', expectLabel: null });
   assert.deepEqual(parseArgs(['--parent', 't9', '--for', '0.5', '--expect-label', 'key=a=b', '--hc', '/tmp/hc'], {}), {
-    parent: 't9', seconds: 0.5, stall: 0, expectLabel: ['key', 'a=b'], hc: '/tmp/hc',
+    parent: 't9', seconds: 0.5, stall: 600, expectLabel: ['key', 'a=b'], hc: '/tmp/hc',
   });
   for (const args of [[], ['--parent'], ['--parent', 't1', '--for', '-1'], ['--parent', 't1', '--for', 'NaN'],
     ['--parent', 't1', '--for', 'Infinity'], ['--parent', 't1', '--for', '9999999999'],
@@ -250,7 +250,7 @@ test('blocked groups remind once per turn and wait for all working members', asy
   assert.deepEqual(reminders(stdout), Array(2).fill('[relay] blocked：t2 正在等待 — 需要你或用户处理'));
 });
 
-for (const args of [[], ['--stall', '0']]) {
+for (const args of [['--stall', '0']]) {
   test(`stall is disabled with ${JSON.stringify(args)}`, async t => {
     const mock = await fixture(t, { children: [child('idle')], hold: true });
     const { stdout } = await mock.run(...args, '--for', '0.5');

@@ -60,7 +60,7 @@ function kind(parts) {
 }
 
 export function parseArgs(args, env = process.env) {
-  const options = { parent: env.HC_TERMINAL_ID, seconds: 900, stall: 0, hc: 'hc', expectLabel: null };
+  const options = { parent: env.HC_TERMINAL_ID, seconds: 900, stall: 600, hc: 'hc', expectLabel: null };
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index];
     const value = args[index + 1];
@@ -319,7 +319,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
   return { ...counts, reason: reason ?? 'stream_end', exitCode };
 }
 
-const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--stall <seconds>] [--expect-label <key=value>] [--hc <path>]';
+const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--stall <seconds, default 600, 0 disables>] [--expect-label <key=value>] [--hc <path>]';
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.slice(2).some(flag => flag === '--help' || flag === '-h')) {
     process.stdout.write(`${usage}\n`);

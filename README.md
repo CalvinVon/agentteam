@@ -44,7 +44,7 @@ ln -s "$PWD/herdr-agent-orchestration" ~/.agents/skills/herdr-agent-orchestratio
 | `references/team-display.md` | 角色标签与标签页命名 |
 | `references/services.md` | 开发服务启动、复用与可见性 |
 | `scripts/team_registry.py` | 团队元数据持久化与实时核验 |
-| `scripts/relay_watch.mjs` | 只读漏报监听：结束未汇报、团队停摆、全员阻塞时提醒父级（`--stall` 开启停摆检测） |
+| `scripts/relay_watch.mjs` | 只读漏报监听：结束未汇报、团队停摆、全员阻塞时提醒父级（默认 600 秒无人在工作时提醒，`--stall 0` 关闭） |
 | `docs/solutions/` | 复盘：这套规则为什么长成这样 |
 | `docs/pitfalls.md` | 已知的坑与对应修法 |
 | `docs/diagrams/` | 缺陷闭环与消息驱动机制图 |

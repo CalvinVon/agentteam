@@ -44,7 +44,7 @@ ln -s "$PWD/herdr-agent-orchestration" ~/.agents/skills/herdr-agent-orchestratio
 | `references/team-display.md` | 角色标签与标签页命名 |
 | `references/services.md` | 开发服务启动、复用与可见性 |
 | `scripts/team_registry.py` | 团队元数据持久化与实时核验 |
-| `scripts/relay_watch.mjs` | 只读漏报监听：子成员结束未汇报时提醒父级 |
+| `scripts/relay_watch.mjs` | 只读漏报监听：结束未汇报、团队停摆、全员阻塞时提醒父级（`--stall` 开启停摆检测） |
 | `docs/solutions/` | 复盘：这套规则为什么长成这样 |
 | `docs/pitfalls.md` | 已知的坑与对应修法 |
 | `docs/diagrams/` | 缺陷闭环与消息驱动机制图 |
@@ -54,6 +54,9 @@ ln -s "$PWD/herdr-agent-orchestration" ~/.agents/skills/herdr-agent-orchestratio
 - [协作规则复盘](docs/solutions/2026-11-24-agent-team-collaboration-retrospective.md)：这些规则是怎么被真实失败逼出来的
 - [Agent 状态语义](docs/solutions/2026-11-24-agent-state-semantics.md)：`done`、`blocked`、等待与漏报
 - [Herdr App mod 经验](docs/solutions/2026-11-24-herdr-app-mod-practices.md)：抽屉、悬停、渲染与验证
+- [侧边 agent 的触发与布局](docs/solutions/2026-11-24-side-agent-trigger-and-layout.md)：协调者留左半、子 agent 竖排
+- [角色用什么模型](docs/solutions/2026-11-24-model-routing-decisions.md)：技术负责人固定强档
+- [交付物数据模型](docs/solutions/2026-11-24-artifact-display-data-model.md)：发布记录、身份与墙面展示
 - [已知的坑](docs/pitfalls.md)
 
 ## 设计取舍

@@ -60,16 +60,17 @@ function kind(parts) {
 }
 
 export function parseArgs(args, env = process.env) {
-  const options = { parent: env.HC_TERMINAL_ID, seconds: 900, hc: 'hc', expectLabel: null };
+  const options = { parent: env.HC_TERMINAL_ID, seconds: 900, stall: 0, hc: 'hc', expectLabel: null };
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index];
     const value = args[index + 1];
-    if (!['--parent', '--for', '--expect-label', '--hc'].includes(flag) || value === undefined || value.startsWith('--')) {
-      throw new Error('Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--expect-label <key=value>] [--hc <path>]');
+    if (!['--parent', '--for', '--stall', '--expect-label', '--hc'].includes(flag) || value === undefined || value.startsWith('--')) {
+      throw new Error(usage);
     }
     if (flag === '--parent') options.parent = value;
     if (flag === '--hc') options.hc = value;
     if (flag === '--for') options.seconds = value.trim() ? Number(value) : NaN;
+    if (flag === '--stall') options.stall = value.trim() ? Number(value) : NaN;
     if (flag === '--expect-label') {
       const equals = value.indexOf('=');
       if (equals < 1) throw new Error('--expect-label requires key=value');
@@ -80,6 +81,9 @@ export function parseArgs(args, env = process.env) {
   if (!options.hc || options.hc.includes('\0')) throw new Error('--hc requires an executable path');
   if (!Number.isFinite(options.seconds) || options.seconds < 0 || options.seconds * 1000 > 2_147_483_647) {
     throw new Error('--for must be a nonnegative duration within the Node timer range');
+  }
+  if (!Number.isFinite(options.stall) || options.stall < 0 || options.stall * 1000 > 2_147_483_647) {
+    throw new Error('--stall must be a nonnegative duration within the Node timer range');
   }
   return options;
 }
@@ -94,10 +98,15 @@ export async function watch(options, { stdout = process.stdout, stderr = process
   const labels = new Map();
   let reason;
   let exitCode = 0;
+  let parentStatus;
+  let stallTimer;
+  let stallReminded = false;
+  const blockedReminded = new Set();
   const stop = why => {
     if (reason) return;
     reason = why;
     controller.abort();
+    clearTimeout(stallTimer);
     for (const child of streams) {
       child.kill();
       child.reader?.close();
@@ -113,8 +122,42 @@ export async function watch(options, { stdout = process.stdout, stderr = process
     : JSON.stringify([event.address, event.turn, event.status_ms]);
   const fingerprint = event => JSON.stringify([event.state, event.status, event.turn, event.status_ms]);
 
+  function checkTeam(changed = false) {
+    if (changed) {
+      clearTimeout(stallTimer);
+      stallTimer = undefined;
+      stallReminded = false;
+    }
+    if (controller.signal.aborted) return;
+    const members = [parentStatus, ...previous.values()].filter(Boolean);
+    if (members.some(member => member.state !== 'finished' && (member.state === 'working' || member.status === 'working'))) {
+      clearTimeout(stallTimer);
+      stallTimer = undefined;
+      stallReminded = false;
+      blockedReminded.clear();
+      return;
+    }
+    const blocked = [...previous.values()].filter(member => member.state !== 'finished' && (member.status === 'blocked' || member.state === 'blocked'))
+      .sort((a, b) => a.address.localeCompare(b.address));
+    if (blocked.length) {
+      const group = JSON.stringify(blocked.map(member => [member.address, member.turn]));
+      if (!blockedReminded.has(group)) {
+        blockedReminded.add(group);
+        stdout.write(`[relay] blocked：${blocked.map(member => member.address).join(', ')} 正在等待 — 需要你或用户处理\n`);
+      }
+    }
+    if (options.stall > 0 && !stallTimer && !stallReminded) {
+      stallTimer = setTimeout(() => {
+        stallTimer = undefined;
+        if (controller.signal.aborted) return;
+        stallReminded = true;
+        stdout.write(`[relay] stall ${options.stall}s：团队无人在工作（parent 与全部子成员均已停）— 请分派新工作，或用一次真实提问把阻塞变成用户决策。\n`);
+      }, options.stall * 1000);
+    }
+  }
   async function get(target) {
     try {
+
       const { stdout: text } = await exec(options.hc, ['get', target, '--json'], { signal: controller.signal });
       const info = unwrap(JSON.parse(text));
       if (!address(info.address)) throw new Error(`hc get ${target}: invalid metadata`);
@@ -151,14 +194,18 @@ export async function watch(options, { stdout = process.stdout, stderr = process
       reminded.add(key(seeded));
       counts.baseline++;
       await matches(seeded.address, info);
+      checkTeam(true);
       return;
     }
     const old = previous.get(event.address);
     // Partial events retain known counters, never invent a turn or timestamp.
     event.turn ??= old?.turn ?? null;
     event.status_ms ??= old?.status_ms ?? null;
+    event.state ??= old.state;
+    event.status ??= old.status;
     const changed = !old || fingerprint(event) !== fingerprint(old);
     previous.set(event.address, event);
+    checkTeam(changed);
     if (options.expectLabel && (changed || !labels.has(event.address))) await matches(event.address);
     const what = event.state === 'finished' ? 'finished' : event.status === 'error' ? 'error'
       : event.status === 'done' || event.state === 'done' ? 'done' : null;
@@ -225,6 +272,8 @@ export async function watch(options, { stdout = process.stdout, stderr = process
       }
       if (!controller.signal.aborted) {
         // One global stream also observes parent removal; only baseline children relay.
+        parentStatus = normalizeEvent(JSON.stringify(parent));
+        checkTeam();
         await follow(async line => {
           const parts = decode(line);
           const info = facts(parts);
@@ -235,11 +284,21 @@ export async function watch(options, { stdout = process.stdout, stderr = process
             stop('parent_missing');
             return;
           }
+          const updateParent = value => {
+            const next = normalizeEvent(value);
+            if (!next) return;
+            for (const field of ['state', 'status', 'turn', 'status_ms']) next[field] ??= parentStatus?.[field] ?? null;
+            const changed = fingerprint(next) !== fingerprint(parentStatus);
+            parentStatus = next;
+            checkTeam(changed);
+          };
           if (snapshot) {
             for (const terminal of snapshot.terminals) {
-              if (previous.has(terminal.address)) await consume(JSON.stringify(terminal));
+              if (terminal.address === parent.address) updateParent(JSON.stringify(terminal));
+              else if (previous.has(terminal.address)) await consume(JSON.stringify(terminal));
             }
-          } else if (addr !== parent.address) await consume(line);
+          } else if (addr === parent.address) updateParent(line);
+          else await consume(line);
         });
       }
     }
@@ -251,6 +310,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
     }
   } finally {
     clearTimeout(timer);
+    clearTimeout(stallTimer);
     process.removeListener('SIGINT', onInt);
     process.removeListener('SIGTERM', onTerm);
     for (const child of streams) child.kill('SIGKILL');
@@ -259,7 +319,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
   return { ...counts, reason: reason ?? 'stream_end', exitCode };
 }
 
-const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--expect-label <key=value>] [--hc <path>]';
+const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--stall <seconds>] [--expect-label <key=value>] [--hc <path>]';
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv.slice(2).some(flag => flag === '--help' || flag === '-h')) {
     process.stdout.write(`${usage}\n`);

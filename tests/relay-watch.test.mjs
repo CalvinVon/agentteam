@@ -37,7 +37,11 @@ if (args[0] === 'ls') {
   if (!info) { console.error(JSON.stringify({ error: { kind: 'not_found' } })); process.exit(3); }
   console.log(JSON.stringify(info));
 } else if (args[0] === 'events') {
-  for (const line of fixture.events) console.log(typeof line === 'string' ? line : JSON.stringify(line));
+  for (const entry of fixture.events) {
+    if (entry.delay) await new Promise(resolve => setTimeout(resolve, entry.delay));
+    const line = entry.line ?? entry;
+    console.log(typeof line === 'string' ? line : JSON.stringify(line));
+  }
   if (fixture.hold) setInterval(() => {}, 10000);
   else process.exitCode = fixture.eventCode ?? 0;
 } else {
@@ -83,14 +87,18 @@ test('normalizeEvent tolerates wrappers, missing fields and string/object status
 });
 
 test('arguments use environment/defaults and validate inputs', () => {
-  assert.deepEqual(parseArgs([], { HC_TERMINAL_ID: 't1' }), { parent: 't1', seconds: 900, hc: 'hc', expectLabel: null });
+  assert.deepEqual(parseArgs([], { HC_TERMINAL_ID: 't1' }), { parent: 't1', seconds: 900, stall: 0, hc: 'hc', expectLabel: null });
   assert.deepEqual(parseArgs(['--parent', 't9', '--for', '0.5', '--expect-label', 'key=a=b', '--hc', '/tmp/hc'], {}), {
-    parent: 't9', seconds: 0.5, expectLabel: ['key', 'a=b'], hc: '/tmp/hc',
+    parent: 't9', seconds: 0.5, stall: 0, expectLabel: ['key', 'a=b'], hc: '/tmp/hc',
   });
   for (const args of [[], ['--parent'], ['--parent', 't1', '--for', '-1'], ['--parent', 't1', '--for', 'NaN'],
     ['--parent', 't1', '--for', 'Infinity'], ['--parent', 't1', '--for', '9999999999'],
     ['--parent', 't1', '--expect-label', 'missing'], ['--parent', 't1', '--unknown', 'x']]) {
     assert.throws(() => parseArgs(args, {}));
+  }
+  assert.equal(parseArgs(['--stall', '0.2'], { HC_TERMINAL_ID: 't1' }).stall, 0.2);
+  for (const value of ['-1', 'NaN', 'Infinity', '9999999999', ' ']) {
+    assert.throws(() => parseArgs(['--parent', 't1', '--stall', value], {}));
   }
 });
 
@@ -177,7 +185,7 @@ test('deadline ends a held event stream without polling', async t => {
 for (const signal of ['SIGINT', 'SIGTERM']) {
   test(`${signal} prints exactly one summary and stops`, async t => {
     const mock = await fixture(t, { events: [event('done')], hold: true });
-    const proc = spawn(process.execPath, [script, '--hc', mock.hc, '--for', '10'], { env: mock.env });
+    const proc = spawn(process.execPath, [script, '--hc', mock.hc, '--for', '10', '--stall', '3'], { env: mock.env });
     t.after(() => proc.kill('SIGKILL'));
     let stdout = '';
     let stderr = '';
@@ -207,4 +215,65 @@ test('hc stream failures report an error and still summarize', async t => {
     assert.equal(summary(error.stdout).reason, 'error');
     return true;
   });
+});
+
+test('stall fires once per unchanged stopped period without polling', async t => {
+  const mock = await fixture(t, { children: [child('idle')], hold: true,
+    events: [{ delay: 180, line: event('idle', 1, 10) }] });
+  const { stdout, calls } = await mock.run('--stall', '0.1', '--for', '0.7');
+  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 1);
+  assert.match(stdout, /stall 0.1s：团队无人在工作（parent 与全部子成员均已停）— 请分派新工作，或用一次真实提问把阻塞变成用户决策。/u);
+  assert.equal(calls.filter(call => call[0] === 'get').length, 2);
+});
+
+test('working parent and child cancel stall and later stopped periods rearm it', async t => {
+  const mock = await fixture(t, { children: [child('idle')], hold: true, events: [
+    { line: { terminal: { address: 't1', status: 'working' } } },
+    { delay: 220, line: { terminal: { address: 't1', status: 'idle' } } },
+    { delay: 170, line: event('working') },
+    { delay: 180, line: event('idle', 3, 30) },
+    { delay: 170, line: event('idle', 4, 40) },
+  ] });
+  const { stdout } = await mock.run('--stall', '0.1', '--for', '1.2');
+  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 3);
+});
+
+test('blocked groups remind once per turn and wait for all working members', async t => {
+  const mock = await fixture(t, { parent: { address: 't1', state: 'live', status: 'working' },
+    children: [child('blocked')], events: [
+      event('blocked', 1, 10),
+      { terminal: { address: 't1', status: 'idle' } },
+      event('blocked', 1, 11), event('blocked', 1, 11),
+      event('blocked', 2, 20), event('blocked', 2, 20),
+    ] });
+  const { stdout } = await mock.run();
+  assert.deepEqual(reminders(stdout), Array(2).fill('[relay] blocked：t2 正在等待 — 需要你或用户处理'));
+});
+
+for (const args of [[], ['--stall', '0']]) {
+  test(`stall is disabled with ${JSON.stringify(args)}`, async t => {
+    const mock = await fixture(t, { children: [child('idle')], hold: true });
+    const { stdout } = await mock.run(...args, '--for', '0.5');
+    assert.deepEqual(reminders(stdout), []);
+  });
+}
+
+test('deadline clears a pending stall timer', async t => {
+  const mock = await fixture(t, { children: [child('idle')], hold: true });
+  const { stdout } = await mock.run('--stall', '3', '--for', '0.5');
+  assert.deepEqual(reminders(stdout), []);
+  assert.equal(summary(stdout).reason, 'timeout');
+});
+
+test('finished members do not retain a working status for stall detection', async t => {
+  const mock = await fixture(t, { hold: true, events: [{ terminal: 't2', state: 'finished' }] });
+  const { stdout } = await mock.run('--stall', '0.1', '--for', '0.6');
+  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 1);
+});
+
+test('a status change restarts the full stall interval', async t => {
+  const mock = await fixture(t, { children: [child('idle')], hold: true,
+    events: [{ delay: 250, line: event('idle', 2, 20) }] });
+  const { stdout } = await mock.run('--stall', '0.4', '--for', '0.65');
+  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 0);
 });

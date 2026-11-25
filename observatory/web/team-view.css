@@ -1,0 +1,40 @@
+.ho { --ho-fg: #1d302b; --ho-muted: #52665e; --ho-border: #b9c8bd; --ho-surface: #fffef8; --ho-accent: #16664a; --ho-space: 20px; color: var(--ho-fg); background: var(--ho-surface); font: 15px/1.55 'Avenir Next', 'PingFang SC', sans-serif; padding: clamp(16px, 3vw, 40px); border: 1px solid var(--ho-border); border-radius: 4px; }
+.ho *, .ho *::before, .ho *::after { box-sizing: border-box; }
+.ho .ho-header { display: flex; justify-content: space-between; gap: 24px; align-items: start; padding-bottom: 24px; border-bottom: 2px solid var(--ho-fg); }
+.ho h2 { font-size: clamp(28px, 4vw, 42px); line-height: 1.15; margin: 4px 0 10px; letter-spacing: -.04em; }
+.ho h3 { font-size: 21px; margin: 0 0 8px; }
+.ho h4 { margin-bottom: 8px; }
+.ho p { margin: 6px 0; }
+.ho .ho-eyebrow { font: 12px/1.4 Menlo, monospace; letter-spacing: .13em; color: var(--ho-accent); }
+.ho .ho-note, .ho small { color: var(--ho-muted); font-size: 13px; }
+.ho small { display: block; min-width: 140px; margin: 5px 0; }
+.ho .ho-connection { font-size: 13px; max-width: 220px; border-left: 3px solid var(--ho-accent); padding-left: 12px; }
+.ho .ho-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; padding: 20px 0; }
+.ho label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; font-weight: 600; }
+.ho select, .ho input, .ho button { color: var(--ho-fg); font: inherit; font-size: 14px; background: var(--ho-surface); border: 1px solid var(--ho-border); border-radius: 3px; min-height: 38px; padding: 6px 10px; max-width: 100%; }
+.ho select { max-width: 230px; }
+.ho .ho-follow { flex-direction: row; align-items: center; min-height: 38px; }
+.ho input[type=checkbox] { accent-color: var(--ho-accent); min-height: 20px; }
+.ho button { cursor: pointer; color: var(--ho-accent); border-color: var(--ho-accent); font-weight: 600; white-space: nowrap; }
+.ho button:hover { background: #e5f1e7; }
+.ho button[type=submit] { background: var(--ho-accent); color: #fff; }
+.ho :focus-visible { outline: 3px solid var(--ho-accent); outline-offset: 3px; }
+.ho .ho-coverage { font-size: 13px; border: 1px solid var(--ho-border); padding: 12px 16px; margin: 8px 0 28px; }
+.ho summary { font-weight: 600; cursor: pointer; }
+.ho .ho-coverage ul { margin: 10px 0 0; padding-left: 20px; }
+.ho .ho-section { margin-top: 32px; padding-top: 24px; border-top: 1px solid var(--ho-border); }
+.ho .ho-scroll { overflow-x: auto; margin-top: 16px; }
+.ho table { border-collapse: collapse; width: 100%; font-size: 13px; text-align: left; }
+.ho th { color: var(--ho-muted); font-weight: 600; background: #edf1e9; white-space: nowrap; }
+.ho th, .ho td { padding: 12px; border-bottom: 1px solid var(--ho-border); vertical-align: top; }
+.ho td { overflow-wrap: anywhere; min-width: 100px; }
+.ho td:first-child { font-variant-numeric: tabular-nums; }
+.ho td button { min-height: 32px; font-size: 12px; }
+.ho .ho-empty { color: var(--ho-muted); padding: 18px 0; }
+.ho .ho-error { color: #8e291b; padding: 12px; border: 1px solid #b76657; }
+.ho .ho-dialog { width: min(820px, 96vw); max-height: 88vh; border: 1px solid var(--ho-border); background: var(--ho-surface); color: var(--ho-fg); padding: 24px; overflow: auto; }
+.ho .ho-dialog::backdrop { background: rgb(15 30 24 / .4); }
+.ho .ho-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ho pre { font: 12px/1.6 Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; border-top: 1px solid var(--ho-border); padding-top: 12px; }
+.ho .ho-evidence li { margin: 10px 0; }
+@media (max-width: 620px) { .ho .ho-header { flex-direction: column; gap: 12px; } .ho .ho-filters label { flex: 1 1 42%; min-width: 0; } .ho .ho-filters select { width: 100%; } .ho .ho-filters button { width: 100%; } .ho .ho-dialog { padding: 16px; } }

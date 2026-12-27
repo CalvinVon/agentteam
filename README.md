@@ -34,6 +34,19 @@ ln -s "$PWD" ~/.agents/skills/herdr-agent-orchestration
 
 使用前通过 `hc --help`、`herdr-app --skill` 核对 Core/App 接口；旧版 `herdr` multiplexer 不是相同接口。模型、MCP、浏览器与账号能力取决于你的 agent 环境，安装本 skill 不会提供这些能力。Office 发布/审核涉及个人 mod，仓库不附带这些 mod。只试观测页面可直接使用下方空来源启动命令。
 
+### AgentTeam Lead 入口
+
+`agentteam/lead/SKILL.md` 是独立的 Lead 主控入口，职责是把自然语言目标编排为项目恢复或创建、任务拆解、角色派发、等待恢复、独立验收和结果汇总。它复用已有 `task-runtime` 事实和离线交审能力，不改变根目录 Herdr Skill，也不依赖 Alma。
+
+支持 `~/.agents/skills` 的宿主可以单独加载它：
+
+```bash
+mkdir -p ~/.agents/skills
+ln -s "$PWD/agentteam/lead" ~/.agents/skills/agentteam-lead
+```
+
+已有同名安装时先检查并复用，不覆盖。加载后直接给主控一个自然语言目标即可。`ticket`、`handle`、`reference`、运行时 JSON 和内部路径属于主控内部协议。当前 Skill 不创建真实成员、不授予生产权限，也不把离线 `status` 结果解释成执行许可。
+
 依赖：
 
 - `herdr-core`（`hc`）与 Herdr App；

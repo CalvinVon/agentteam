@@ -1,0 +1,12 @@
+(version 1)
+(deny default)
+(allow process-exec (literal (param "CODEX")))
+(allow file-read* (literal (param "CODEX")) (subpath "/usr/lib") (subpath "/System") (subpath "/private/var/db/timezone") (literal "/dev/null") (literal "/dev/urandom") (literal "/dev/random") (literal "/") (literal "/usr/share/zoneinfo"))
+(allow file-read* file-write* (subpath (param "ROOT")))
+(allow file-write-data (literal "/dev/null"))
+(allow sysctl-read)
+; Mandatory macOS policy synchronization only. No user-preference-read/write.
+(allow ipc-posix-shm-read* (ipc-posix-name-prefix "apple.cfprefs."))
+(allow mach-lookup (global-name "com.apple.cfprefsd.daemon") (global-name "com.apple.cfprefsd.agent"))
+
+(allow file-read-metadata)

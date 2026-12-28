@@ -1,21 +1,21 @@
 ---
 name: agentteam-product-model
-description: AgentTeam 产品定位与组队模型，轻量 Skill 加独立运行时，自动创建新成员和邀请已有会话统一加入项目，区分设计方向、现行合同和待决选择
+description: AgentTeam 产品定位与协作选型，Lead 统一入口、Team 持续协作、Quick / Swarm / Project 执行策略，自动建队与已有会话共用独立运行时
 category: architecture
 layer: runtime
 platforms: [all]
-modules: [task-runtime/team.mjs, task-runtime/store.mjs, task-runtime/task-read.mjs, task-runtime/leader-control.mjs]
+modules: [agentteam/lead/SKILL.md, task-runtime/team.mjs, task-runtime/store.mjs, task-runtime/task-read.mjs, task-runtime/leader-control.mjs]
 symbols: [task_runtime, project_id, task_id, run_id, control_epoch, delivery_id]
-tags: [AgentTeam, 产品定位, 独立运行时, 轻量 Skill, 双入口组队, 自动建队, 已有会话, 自由组队, 项目中心, 跨客户端, Quick, Swarm, Project]
+tags: [AgentTeam, 产品定位, 协作选型, 独立运行时, 轻量 Skill, 双入口组队, 自动建队, 已有会话, 自由组队, 项目中心, 跨客户端, Lead, Team, Quick, Swarm, Project, 临时成员, 受控委派]
 related: [agentteam-host-comparison, agentteam-cross-host-communication, agentteam-shared-board, task-centric-team-architecture, agent-user-communication, agent-team-collaboration]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # AgentTeam 产品定位与双入口组队
 
 AgentTeam 希望让用户在熟悉的 AI 工具里组织团队。工作跨越多个 Agent、阶段、依赖、等待和负责人变更后，仍能回答谁负责、谁在执行、还缺什么、验的是哪一版、谁实际接收了结果。使用者可以不安装 Alma。
 
-本文记录讨论中的产品模型。涉及实际执行、授权、共享看板和唤醒时，以[唯一现行方案](agentteam-shared-board.md)、[任务运行时用法](../../task-runtime/TEAM-USAGE.md)和原交付合同为准。下文示例只表达期望体验，不能直接运行，也不改变现行门禁。
+本文区分已选定的协作方式和待实施能力。实际执行、授权、共享看板和唤醒以[唯一现行方案](agentteam-shared-board.md)、[任务运行时用法](../../task-runtime/TEAM-USAGE.md)和原交付合同为准。下文示例表达期望体验，不能直接运行。
 
 ## 已表达的产品偏好
 
@@ -54,15 +54,27 @@ AgentTeam 希望让用户在熟悉的 AI 工具里组织团队。工作跨越多
 
 ## 团队规模与执行策略
 
+**已选定一个 Lead 入口和一套 Team 任务事实。** 用户说明目标和约束，Lead 负责选取协作方式、协调例外和汇总结果。Team 组织成员，独立 Runtime 按项目保存责任、依赖、版本和签收记录。Swarm 是可在项目内临时使用的并行策略。无需用户先选模式、另建项目或安装 Alma。自动建队与邀请已有会话是两种成员来源，均可用于同一目标。
+
+[AgentTeam Lead Skill](../../agentteam/lead/SKILL.md) 已定义交互和分工规则。策略自动选择、受控委派、临时成员自动回收和跨宿主唤醒仍待实施与验证。Lead 入口本身不授予项目控制权。对照 [Alma Lead 与 Alma Swarm](agentteam-host-comparison.md#alma-与-herdr-的复用边界) 可查各自的协作规则。
+
 默认四方是职责分配建议，实际按工作量选择。TL 管目标、进度影响、协调与交付。产品技术负责人管需求、架构、验收标准和技术合同。研发实施、自检、交付与修复。QA 独立取证、退回和复验。兼任须按原合同授权，QA 独立性不因更换模型或会话而自动成立。复杂任务再按需加入只读 Explorer、Reviewer、Challenger 或 Auditor。
 
-| 拟议体验 | 任务举例 | 默认编排取舍 |
+| 执行策略 | 任务举例 | 默认编排取舍 |
 |---|---|---|
 | Quick | 请另一个 Agent 看一段代码 | 优先宿主原生子代理，单次协助，保留必要结果。无需长期团队 |
-| Swarm | 从网络、渲染、数据处理三个方向排查性能 | 具名分工、公共任务讨论、并行调查和按需复核，目标结束后释放临时成员 |
+| Swarm | 从网络、渲染、数据处理三个方向排查性能 | 各方向可独立取证时具名分工，按任务讨论、交叉复核，由指定责任人整合。收尾时按约定释放临时成员 |
 | Project | 按 PRD 从设计到独立验收并交付 | 里程碑、结构化交接、多条件等待、责任转移、版本化验收与消费 |
 
-三种体验建议共用同一套权限和事实规则。先判断任务能否独立拆分，避免重复启动多个模型。只读探索共享必要上下文，并发写入按文件或工作副本隔离，合并前核对同一基线。外部批准、发布和正式签收不能靠切换模式省略。
+先判断是否需要跨阶段接续、返修或正式签收。有这些要求时保持 Project。单次协助用 Quick，确有多个独立方向且并行收益值得额外开销时用 Swarm。共享写入无法隔离时串行处理。切换策略沿用原授权、原交接和验收条件。
+
+例如退款项目出现性能回退，Lead 可在原项目内组织一次 Swarm。各方向引用同一基线，按文件或工作副本隔离写入。责任人把结论、证据和未解决项交回原任务。若需要修复，研发交付新版本，由独立 QA 复验，按合同签收。调查结束只结束本次攻关。
+
+### 委派与回收
+
+- 优先复用合适的空闲成员。需要助手时，按获准的并发、委派深度、模型费用和读写范围分派。助手权限不超过委派者，原责任人整合结果，QA 保持独立。
+- 创建时记录项目、创建者、直接委派者、成员与会话身份、目标工作空间及回收约定。核对实际空间和可用的 Tab 归属，不能仅从工作目录、名称或父子关系推定。已有会话加入不默认授予关闭权。
+- 常驻成员空闲时休眠，阶段成员在里程碑结束后按约定归档，临时助手在成果交回且无未结义务后按授权释放。发送效果未知时先核原尝试，保留占用，不重复启动。释放会话后仍能查到任务与证据。
 
 ## 协作与用户可见内容
 
@@ -99,7 +111,15 @@ AgentTeam 希望让用户在熟悉的 AI 工具里组织团队。工作跨越多
 3. **受控唤醒。** 逐端证明收件、忙时处理、暂停、停止、崩溃和对账。验不到的能力降级到主动读取。首条验证见[通信与唤醒](agentteam-cross-host-communication.md)。
 4. **交互增强。** 后续再评估多机路由、可视化看板、消息图和 Alma 增强。无需为首条验证同时引入新框架、完整网页或常驻模型。
 
-尚未定案的取舍包括首版平台和 Herdr 依赖、已有会话默认是否允许自动唤醒、谁可代管启动与停止、哪些通知应自动触发模型、模式名称与默认规模、跨机信任范围，以及是否另立经认证的主动签收合同。现有主动领取和同版独评可按原授权分别验证。正式消费仍须原合同要求的通知、宿主证据、合法接收者和本版消费事实。没有批准新合同前，缺证停在对应阶段。
+研发优先级与[协调提醒分级](agentteam-shared-board.md#协调者唤醒分级)分别管理。以下均为待办，先在获准范围内验证，沿用首条交付的验收要求。
+
+| 研发优先级 | 交付范围 |
+|---|---|
+| P0 | 成员归属与生命周期回收、专业直交与定向唤醒、共享任务看板与异常监督 |
+| P1 | 按任务讨论和引用、临时 Swarm 与受控委派、Lead 自动选择执行策略 |
+| P2 | 按权限展示成员关系和讨论脉络 |
+
+尚未定案的取舍包括首版平台和 Herdr 依赖、已有会话默认是否允许自动唤醒、谁可代管启动与停止、哪些通知应自动触发模型、默认规模、跨机信任范围，以及是否另立经认证的主动签收合同。现有主动领取和同版独评可按原授权分别验证。正式消费仍须原合同要求的通知、宿主证据、合法接收者和本版消费事实。没有批准新合同前，缺证停在对应阶段。
 
 ## 相关 Solutions
 

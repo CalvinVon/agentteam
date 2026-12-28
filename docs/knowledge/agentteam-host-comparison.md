@@ -1,14 +1,14 @@
 ---
 name: agentteam-host-comparison
-description: AgentTeam 多方调研与能力对照，比较 Codex 线程队列、Claude Code Agent Teams、agy Swarm 和 Teamwork、Alma Lead 与 Boards，标出复用条件及验收边界
+description: AgentTeam 多方调研与能力对照，比较 Codex 线程队列、Claude Code Agent Teams、agy Swarm 和 Teamwork、Alma Lead、Alma Swarm 与 Boards 的复用条件及验收边界
 category: architecture
 layer: runtime
 platforms: [all]
 modules: [task-runtime/hosts.mjs, task-runtime/codex-hook.mjs, task-runtime/omp-extension.mjs]
 symbols: [CoreHost, hostSupport, resumeCommand, deliveryMessage]
-tags: [AgentTeam, 多方调研, 宿主能力, Codex, Claude Code, Antigravity, agy, Swarm, Teamwork, Alma, Herdr, A2A, LangGraph]
+tags: [AgentTeam, 多方调研, 宿主能力, Codex, Claude Code, Antigravity, agy, Swarm, Teamwork, Alma, Alma Lead, Alma Swarm, 共享消息板, 点名唤醒, Herdr, A2A, LangGraph]
 related: [agentteam-product-model, agentteam-cross-host-communication, coordinator-and-agent-communication, agentteam-shared-board]
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # AgentTeam 多方调研与宿主能力对照
@@ -28,6 +28,7 @@ updated: 2026-12-27
 | agy Swarm | Coordinator、具名 Worker、Verifier 和共享板 | 点名唤醒，等待不消耗模型 token，配额受限会暂停 | 默认共享工作区，可分工作副本。适合并行工作，活跃成员越多配额消耗越快 |
 | agy Teamwork | 围绕可审核目标拆里程碑，各专业角色交接 | 跨里程碑换协调上下文，计划和证据持续记录 | 独立目录、文件排他、多层验证，付费计划。适合长项目，不必照搬全部角色 |
 | Alma Lead / Boards + Herdr | 组织多个工具和电脑上的会话，管理状态、报告、交接、卡片 | 能发现活跃线程及部分审批需求，发送链的证据强度因接口而异 | 可复用交互、终端和提醒。仓库 PR 场景有条件返修，不能直接推定项目独验通过 |
+| Alma Swarm | 协调者拆解同一目标，成员经共享消息板互相点名 | 回合结束休眠，点名唤醒，整体静默三分钟提醒协调者 | 可借鉴定向协作和临时助手。消息板的完成标记只说明群组已收尾 |
 | AgentTeam 产品目标 | 自动创建和已有会话加入同一项目，按任务协作 | 任务身份独立于终端，显式记录依赖、移交、未知效果和签收 | 复用各端执行能力，跨端保持同版独评与结果消费。成本在宿主适配、核验和恢复 |
 
 ## Codex 的三条入口
@@ -66,6 +67,16 @@ Teamwork 按任务类型调整角色和验证深度，区分 development、demo�
 [CLI 1.5.5 发布记录](https://github.com/google-antigravity/antigravity-cli/releases/tag/1.5.5)和[变更日志](https://antigravity.google/changelog?tab=cli)可追踪 Swarm 预览及 Teamwork 修复。本机 1.5.10 帮助中可见 `agy acp`、`--conversation`、`--input-format stream-json`。未启动两个斜杠命令，也未证明当前账号权益或外部接管已开对话。实现时对照 [CLI](https://antigravity.google/docs/cli/reference) 和 [ACP](https://antigravity.google/docs/ide/extensions/acp/)。
 
 ## Alma 与 Herdr 的复用边界
+
+以下对照依据本机 Alma 管理的 `skill://lead` 和 `skill://swarm` 操作规则，区别于上文的 agy Swarm。未据此推定真实宿主投递或验收能力。
+
+| 问题 | Alma Lead | Alma Swarm | [AgentTeam 选型](agentteam-product-model.md#团队规模与执行策略) |
+|---|---|---|---|
+| 谁推进 | 主控新建或接入独立线程，可跨电脑，核查报告并合并回复 | 协调者划分互不冲突的任务，成员可增加助手并负责整合 | Lead 协调目标和例外，专业成员直接交接，委派受预算与权限约束 |
+| 谁能看到什么 | 用户看线程卡片，主控按需读线程 | 首次说明发布到共享板，成员可在频道点名、引用消息序号，用户可参与 | 按项目和任务授权显示讨论与证据引用，成员仅取得必要上下文。频道订阅不授予访问权 |
+| 何时唤醒 | 主控等待或接收线程停止报告，再按需补充指令 | `@name` 唤醒下一人，群发会唤醒多人。全队静默三分钟触发协调提醒 | 普通讨论静默，按可处理交接、本人资格和接收能力定向通知。有效外待不催，单条路线失去接手人也要识别 |
+| 如何接续 | 可把会话摘要交给其他执行器，或归档线程 | `waiting` 保留会话，`stopped` 可被点名重开，`killed` 永久关闭 | 先核原单、身份、授权和旧执行效果。未知不重发，缺少可靠唤醒能力时保留待办 |
+| 如何结束 | 主控比对任务说明和证据，不足时退回 | 可安排 Verifier。协调者发布无点名的 `[done]` 后面板结束、监督静默 | 按任务版本分别核交付、独评与合同要求的签收。消息、回合结束或讨论归档均不能代签 |
 
 [Lead 0.4.3098](https://github.com/yetone/alma/blob/v0.4.3098/docs/lead.md) 已支持组织本机或跨电脑的线程、交接、汇报、聚合状态和用户问题。组织关系和严格 Lead 模式分离，[关闭严格模式可保留线程及报告](https://github.com/yetone/alma/blob/v0.4.3098/server-go/internal/lead/service.go#L1212-L1225)。[Lead goal](https://github.com/yetone/alma/blob/v0.4.3098/server-go/internal/lead/service.go#L1372-L1387) 保存目标文本，不能由此推定 Codex 原生 Goal 正在执行。[Boards](https://github.com/yetone/alma/blob/v0.4.3098/docs/board.md#columns) 可按会话活动推进卡片，停止后待审，人工或个人 Agent 可标完成。[部分 CI 失败可以自动退修](https://github.com/yetone/alma/blob/v0.4.3098/server-go/internal/lead/pull.go#L697-L753)。
 

@@ -61,7 +61,7 @@ function kind(parts) {
 }
 
 export function parseArgs(args, env = process.env) {
-  const options = { parent: env.HC_TERMINAL_ID, seconds: 900, stall: 600, hc: 'hc', expectLabel: null };
+  const options = { parent: env.HC_TERMINAL_ID, seconds: 900, stall: 0, hc: 'hc', expectLabel: null };
   for (let index = 0; index < args.length; index += 2) {
     const flag = args[index];
     const value = args[index + 1];
@@ -99,7 +99,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
   const labels = new Map();
   let reason;
   let exitCode = 0;
-  let parentStatus;
+  let ready = false;
   let stallTimer;
   let stallReminded = false;
   const blockedReminded = new Set();
@@ -123,22 +123,21 @@ export async function watch(options, { stdout = process.stdout, stderr = process
     : JSON.stringify([event.address, event.turn, event.status_ms]);
   const fingerprint = event => JSON.stringify([event.state, event.status, event.turn, event.status_ms]);
 
-  function checkTeam(changed = false) {
-    if (changed) {
+  function checkTeam(ended = false) {
+    if (ended) {
       clearTimeout(stallTimer);
       stallTimer = undefined;
       stallReminded = false;
     }
     if (controller.signal.aborted) return;
-    const members = [parentStatus, ...previous.values()].filter(Boolean);
-    if (members.some(member => member.state !== 'finished' && (member.state === 'working' || member.status === 'working'))) {
+    const members = [...previous.values()].filter(member => member.state !== 'finished'
+      && (!options.expectLabel || labels.get(member.address)));
+    if (!members.length) {
       clearTimeout(stallTimer);
       stallTimer = undefined;
-      stallReminded = false;
-      blockedReminded.clear();
       return;
     }
-    const blocked = [...previous.values()].filter(member => member.state !== 'finished' && (member.status === 'blocked' || member.state === 'blocked'))
+    const blocked = members.filter(member => member.status === 'blocked' || member.state === 'blocked')
       .sort((a, b) => a.address.localeCompare(b.address));
     if (blocked.length) {
       const group = JSON.stringify(blocked.map(member => [member.address, member.turn]));
@@ -152,7 +151,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
         stallTimer = undefined;
         if (controller.signal.aborted) return;
         stallReminded = true;
-        stdout.write(`[relay] stall ${options.stall}s：团队无人在工作（parent 与全部子成员均已停）— 请分派新工作，或用一次真实提问把阻塞变成用户决策。\n`);
+        stdout.write(`[relay] stall ${options.stall}s：未观察到新的成员回合结束或退出；不代表业务停滞。请核对待交付记录、下一动作与责任人；已完成则停止本监听。\n`);
       }, options.stall * 1000);
     }
   }
@@ -195,7 +194,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
       reminded.add(key(seeded));
       counts.baseline++;
       await matches(seeded.address, info);
-      checkTeam(true);
+      checkTeam();
       return;
     }
     const old = previous.get(event.address);
@@ -206,10 +205,10 @@ export async function watch(options, { stdout = process.stdout, stderr = process
     event.status ??= old.status;
     const changed = !old || fingerprint(event) !== fingerprint(old);
     previous.set(event.address, event);
-    checkTeam(changed);
     if (options.expectLabel && (changed || !labels.has(event.address))) await matches(event.address);
     const what = event.state === 'finished' ? 'finished' : event.status === 'error' ? 'error'
       : event.status === 'done' || event.state === 'done' ? 'done' : null;
+    checkTeam(Boolean(what && !reminded.has(key(event)) && (!options.expectLabel || labels.get(event.address))));
     if (!what) { counts.ignored++; return; }
     if (reminded.has(key(event))) { counts.duplicates++; return; }
     if (options.expectLabel && !labels.get(event.address)) { counts.filtered++; return; }
@@ -273,7 +272,6 @@ export async function watch(options, { stdout = process.stdout, stderr = process
       }
       if (!controller.signal.aborted) {
         // One global stream also observes parent removal; only baseline children relay.
-        parentStatus = normalizeEvent(JSON.stringify(parent));
         checkTeam();
         await follow(async line => {
           const parts = decode(line);
@@ -285,21 +283,15 @@ export async function watch(options, { stdout = process.stdout, stderr = process
             stop('parent_missing');
             return;
           }
-          const updateParent = value => {
-            const next = normalizeEvent(value);
-            if (!next) return;
-            for (const field of ['state', 'status', 'turn', 'status_ms']) next[field] ??= parentStatus?.[field] ?? null;
-            const changed = fingerprint(next) !== fingerprint(parentStatus);
-            parentStatus = next;
-            checkTeam(changed);
-          };
           if (snapshot) {
             for (const terminal of snapshot.terminals) {
-              if (terminal.address === parent.address) updateParent(JSON.stringify(terminal));
-              else if (previous.has(terminal.address)) await consume(JSON.stringify(terminal));
+              if (previous.has(terminal.address)) await consume(JSON.stringify(terminal));
             }
-          } else if (addr === parent.address) updateParent(line);
-          else await consume(line);
+            if (!ready && !controller.signal.aborted) {
+              ready = true;
+              stdout.write(`[relay] ready parent=${parent.address}：已收到事件流快照；仅证明订阅就绪，不证明任务进展。\n`);
+            }
+          } else if (addr !== parent.address) await consume(line);
         });
       }
     }
@@ -320,7 +312,7 @@ export async function watch(options, { stdout = process.stdout, stderr = process
   return { ...counts, reason: reason ?? 'stream_end', exitCode };
 }
 
-const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--stall <seconds, default 600, 0 disables>] [--expect-label <key=value>] [--hc <path>]';
+const usage = 'Usage: relay_watch.mjs [--parent <address>] [--for <seconds>] [--stall <seconds, default 0; opt in for pending deliveries>] [--expect-label <key=value>] [--hc <path>]';
 const self = realpathSync(fileURLToPath(import.meta.url));
 const invoked = process.argv[1] ? realpathSync(process.argv[1]) : null;
 if (invoked && self === invoked) {

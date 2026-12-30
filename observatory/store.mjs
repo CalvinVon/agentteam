@@ -118,11 +118,62 @@ export class Store {
       taskStates.set(key, state);
       member.fields.task = { value: state.known ? `任务登记 ${state.items.size} 项，已标记完成 ${state.done.size}（标题已脱敏）` : '任务变更已记录，初始清单缺失', at: e.at, source: e.source, evidenceId: e.id };
     }
+    const persistentTasks = new Map();
+    const trustedObservations = new Map();
+    for (const e of events.filter(e => e.kind === 'persistent-task')) {
+      const taskKey = JSON.stringify([e.data.project_id, e.data.task_id]);
+      const prior = persistentTasks.get(taskKey), observed_generation = e.evidence?.generation ?? null;
+      if (e.data.projection_version === 1 && e.data.execution_gap === false && observed_generation != null && e.data.project_id && e.data.task_id && e.data.owner && e.data.revision != null && e.evidence.source === e.source) {
+        const observationKey = JSON.stringify([e.source, e.data.project_id, e.data.task_id]);
+        const last = trustedObservations.get(observationKey);
+        if (!last || observed_generation > last.generation || (observed_generation === last.generation && e.data.revision > last.revision)) {
+          trustedObservations.set(observationKey, { source: e.source, generation: observed_generation, revision: e.data.revision, at: e.at, evidenceId: e.id });
+        }
+      }
+      if (prior) {
+        const sameSource = prior.source === e.source;
+        if (sameSource && prior.observed_generation !== observed_generation) {
+          if ((prior.observed_generation ?? -1) > (observed_generation ?? -1)) continue;
+        } else if (prior.revision >= e.data.revision) continue;
+      }
+      persistentTasks.set(taskKey, { ...e.data, source: e.source, observed_generation, at: e.at, evidenceId: e.id });
+      const key = e.identity ?? `${e.source}:${e.session ?? 'unknown'}:${e.terminal}`;
+      const member = members.get(key) ?? { identity: key, terminal: e.terminal, session: e.session, role: e.role, fields: {} };
+      member.tasks ??= []; member.tasks.push(e.data.task_id);
+      member.fields.persistentTask ??= { value: `${e.data.task_id} · ${e.data.state} · r${e.data.revision}`, source: e.source, at: e.at, evidenceId: e.id };
+      member.fields.nextAction ??= { value: `${e.data.next} → ${e.data.next_owner ?? '未知'}${e.data.paused ? ' · 已暂停' : ''}`, source: e.source, at: e.at, evidenceId: e.id };
+      members.set(key, member);
+    }
     for (const member of members.values()) if (member.fields.status?.value === 'blocked') member.fields.waiting = { ...member.fields.status, value: '下一步未知；等待人工（宿主 blocked）' };
     const sources = this.db.prepare('SELECT source,body FROM cursors').all().map(x => { const c = JSON.parse(x.body); return { source: x.source, team: c.team, status: c.status, observedAt: c.observedAt, generation: c.generation, offset: c.offset, pending: c.pending ?? false }; });
+    const summary = { executing: 0, members: 0, waiting: 0, unknown: 0, held: 0, reservations: 0, incomplete: truncated || !persistentTasks.size };
+    summary.coordination = 0;
+    const activeMembers = new Set();
+    for (const task of persistentTasks.values()) {
+      const source = sources.find(s => s.source === task.source);
+      task.source_status = source?.status ?? 'unknown';
+      task.source_generation = source?.generation ?? null;
+      const confirmed = source?.status === 'available' && !source.pending && !truncated && task.projection_version === 1
+        && !task.execution_gap && task.observed_generation != null && task.observed_generation === source.generation;
+      if (!confirmed) { task.execution = 'unknown'; task.capacity_held = null; summary.incomplete = true; }
+      task.last_trusted_observation = source && !truncated ? trustedObservations.get(JSON.stringify([task.source, task.project_id, task.task_id])) ?? null : null;
+      if (task.reservation_active) summary.reservations++;
+      if (task.reservation_active == null) summary.incomplete = true;
+      if (confirmed && task.state === 'waiting') summary.waiting++;
+      if (confirmed && task.state === 'needs_coordination') summary.coordination++;
+      if (!task.execution || task.execution === 'unknown') summary.unknown++;
+      for (const run of task.execution_runs ?? []) {
+        if (confirmed && run.capacity_held) summary.held++;
+        if (confirmed && run.state === 'executing') { summary.executing++; activeMembers.add(run.member); }
+        if (run.state === 'unknown' && task.execution !== 'unknown') summary.unknown++;
+      }
+    }
+    summary.members = activeMembers.size;
     const inventory = this.db.prepare('SELECT DISTINCT team,session,role FROM events LIMIT 500').all();
     return {
       sequence: this.sequence(), selection, inventory, sources, truncated,
+      executionSummary: summary,
+      tasks: [...persistentTasks.values()], taskCoverage: persistentTasks.size ? 'recorded' : 'unknown',
       coverage: [
         ...this.db.prepare("SELECT body FROM events WHERE kind='coverage' AND (? IS NULL OR team=?) ORDER BY seq DESC LIMIT 100").all(selection.team ?? null, selection.team ?? null).map(row => JSON.parse(row.body)),
         ...(truncated ? [{ kind: 'coverage', data: { code: 'query-limit', detail: '仅覆盖最近 10000 条事件，请缩小时间范围' } }] : []),

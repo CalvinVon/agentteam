@@ -3,6 +3,7 @@ import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { diagnostic, hash, normalize } from './normalize.mjs';
 
 const exec = promisify(execFile);
@@ -12,7 +13,7 @@ export function validateConfig(config) {
   if (!config || !Array.isArray(config.sources) || config.sources.length > 32) throw new Error('sources must be an explicit allowlist of at most 32 files');
   const ids = new Set();
   for (const s of config.sources) {
-    if (!name(s.id) || ids.has(s.id) || !name(s.team) || !['omp', 'codex'].includes(s.format) || typeof s.path !== 'string' || !s.path.startsWith('/') || s.path.includes('\0')) throw new Error('invalid or duplicate source registration');
+    if (!name(s.id) || ids.has(s.id) || !name(s.team) || !['omp', 'codex', 'task-runtime'].includes(s.format) || typeof s.path !== 'string' || !s.path.startsWith('/') || s.path.includes('\0')) throw new Error('invalid or duplicate source registration');
     for (const key of ['session', 'role']) if (s[key] !== undefined && !name(s[key])) throw new Error(`invalid ${key} binding`);
     if (s.terminal !== undefined && !/^(?:[\w.-]+\/)?t[a-z0-9]+$/u.test(s.terminal)) throw new Error('invalid terminal binding');
     if (s.identity !== undefined && !name(s.identity)) throw new Error('invalid identity binding');
@@ -32,6 +33,7 @@ export function validateConfig(config) {
 export class Collector {
   constructor(store, config, onCommit = () => {}) { this.store = store; this.config = validateConfig(config); this.onCommit = onCommit; this.streams = new Set(); this.timers = new Set(); this.closed = false; this.epoch = randomUUID(); }
   collect(source) {
+    if (source.format === 'task-runtime') return this.collectTasks(source);
     const old = this.store.cursor(source.id);
     const observedAt = Date.now();
     let fd;
@@ -96,6 +98,30 @@ export class Collector {
       const seq = this.store.commit(source.id, [diagnostic(source, code, { generation: old?.generation ?? 0, offset: old?.offset ?? 0 }, observedAt)], cursor); this.onCommit(seq);
       return { records: 0, cursor };
     } finally { if (fd !== undefined) closeSync(fd); }
+  }
+  collectTasks(source) {
+    const old = this.store.cursor(source.id), observedAt = Date.now();
+    let db;
+    try {
+      if (lstatSync(source.path).isSymbolicLink() || realpathSync(source.path) !== source.path) throw new Error('task-source-realpath-rejected');
+      db = new DatabaseSync(source.path, { readOnly: true });
+      const inode = `${lstatSync(source.path).dev}:${lstatSync(source.path).ino}`;
+      const max = db.prepare('SELECT coalesce(max(seq),0) AS n FROM events').get().n;
+      const reset = old && (old.inode !== inode || max < old.offset);
+      const offset = reset ? 0 : old?.offset ?? 0;
+      const rows = db.prepare('SELECT seq,body FROM events WHERE seq>? ORDER BY seq LIMIT 256').all(offset);
+      const events = reset ? [diagnostic(source, 'task-source-replaced-history-gap')] : [];
+      for (const row of rows) {
+        const event = JSON.parse(row.body);
+        for (const record of event.public ?? []) if (record.team === source.team && (!source.project || record.project_id === source.project)) events.push(...normalize(record, source, { offset: row.seq, generation: reset ? (old?.generation ?? 0) + 1 : old?.generation ?? 0 }, observedAt));
+      }
+      const cursor = { team: source.team, inode, offset: rows.at(-1)?.seq ?? offset, generation: reset ? (old?.generation ?? 0) + 1 : old?.generation ?? 0, status: 'available', observedAt, pending: rows.length === 256 };
+      this.onCommit(this.store.commit(source.id, events, cursor));
+      return { records: events.length, cursor };
+    } catch (error) {
+      this.onCommit(this.store.commit(source.id, [diagnostic(source, 'task-source-unavailable')], { ...old, team: source.team, status: 'unavailable', observedAt }));
+      return { records: 0, error: error.message };
+    } finally { db?.close(); }
   }
   scan() { for (const source of this.config.sources) this.collect(source); }
   async start() {

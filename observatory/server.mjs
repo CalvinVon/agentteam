@@ -66,6 +66,7 @@ export function createObservatory({ store, config = { sources: [] }, port = 0 })
         req.on('close', () => { clearInterval(heartbeat); peers.delete(flush); }); return;
       }
       if (url.pathname === '/api/health') { json(200, { service: 'herdr-observatory', readOnly: true, sequence: store.sequence() }); return; }
+      if (url.pathname === '/favicon.ico') { res.writeHead(204); res.end(); return; }
       const asset = url.pathname === '/' ? 'index.html' : assets.get(url.pathname);
       if (!asset) { json(404, { error: 'not found' }); return; }
       res.writeHead(200, { 'Content-Type': asset.endsWith('.mjs') ? 'text/javascript; charset=utf-8' : asset.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/html; charset=utf-8' });

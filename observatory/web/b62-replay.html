@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Herdr 团队交接 · B62 现场回放</title>
+<link rel="stylesheet" href="team-view.css">
+<style>
+body{margin:0;background:#eef1eb;color:#1d302b;font:16px/1.6 'Avenir Next','PingFang SC',sans-serif}main{max-width:900px;margin:5vh auto}h1{font-size:clamp(28px,5vw,54px);line-height:1.2;margin:.4em 0}details{padding:1.1em 0;border-bottom:1px solid #b9c8bd}summary{cursor:pointer;font-size:1.2em;font-weight:650}summary:focus-visible{outline:2px solid #16664a}details p{max-width:65ch;padding:.4em 0}code{color:#16664a}footer{margin-top:1.6em}header{padding-bottom:1.2em;border-bottom:2px solid #1d302b}
+</style>
+<main class="ho"><header><div class="ho-eyebrow">HERDR / 团队视图</div><h1>成员换端后，谁接着做？</h1><p><strong>B62 真实记录回放</strong> · 隔离现场，自动调度关闭</p></header>
+<p>项目经理有两条待领取的交接，其中一条交给研发，另一条由自己处理。依次展开五个节点，可查看换端前后的记录。</p>
+<details open name="stage"><summary>项目经理分派工作</summary><p>研发任务 <code>worker-input</code> 和项目经理任务 <code>pm-live</code> 各有一条交接。跟踪编号分别以 <code>c5c16010</code> 和 <code>f4d6f6d5</code> 开头。</p></details>
+<details name="stage"><summary>研发旧端退出，项目经理绑定新端</summary><p>旧终端正常退出。项目经理将同一个研发会话绑定到新终端；变更记录只列出研发任务。项目经理自己的交接仍在队列中，发送尝试为零。</p></details>
+<details name="stage"><summary>新端领取研发的原交接</summary><p>新终端领取 <code>c5c16010</code>。领取记录里的任务所有者、责任人和实际执行者都指向新端。交接编号与换端前一致。</p></details>
+<details name="stage"><summary>项目经理继续处理自己的任务</summary><p>项目经理随后在原终端领取 <code>f4d6f6d5</code>。两份领取回执分别关联各自原有的交接，两项工作都有人承接。</p></details>
+<details name="stage"><summary>查看 QA 复验回执与来源</summary><p>独立 QA 在固定候选 A 上完成 26 项换端和迁移定向检查，并记录现场换端与研发领取。报告写成时，项目经理交接仍在排队；上一步采用随后保存的实际领取回执。</p><small>来源 · B62-U6-A-INDEPENDENT.md（换端与 QA 复验），worker-claim.json（研发领取），pm-claim.json 与 pm-claimed-delivery.json（项目经理领取）。编号仅展示前八位。</small></details>
+<footer><small>本页只读。展开节点只查看保存的记录。</small></footer></main></html>

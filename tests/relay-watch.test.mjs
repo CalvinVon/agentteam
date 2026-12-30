@@ -64,7 +64,7 @@ if (args[0] === 'ls') {
 }
 
 function reminders(stdout) {
-  return stdout.split('\n').filter(line => line.startsWith('[relay] ') && !line.startsWith('[relay] summary'));
+  return stdout.split('\n').filter(line => line.startsWith('[relay] ') && !/^\[relay\] (summary|ready)/u.test(line));
 }
 
 function summary(stdout) {
@@ -87,9 +87,9 @@ test('normalizeEvent tolerates wrappers, missing fields and string/object status
 });
 
 test('arguments use environment/defaults and validate inputs', () => {
-  assert.deepEqual(parseArgs([], { HC_TERMINAL_ID: 't1' }), { parent: 't1', seconds: 900, stall: 600, hc: 'hc', expectLabel: null });
+  assert.deepEqual(parseArgs([], { HC_TERMINAL_ID: 't1' }), { parent: 't1', seconds: 900, stall: 0, hc: 'hc', expectLabel: null });
   assert.deepEqual(parseArgs(['--parent', 't9', '--for', '0.5', '--expect-label', 'key=a=b', '--hc', '/tmp/hc'], {}), {
-    parent: 't9', seconds: 0.5, stall: 600, expectLabel: ['key', 'a=b'], hc: '/tmp/hc',
+    parent: 't9', seconds: 0.5, stall: 0, expectLabel: ['key', 'a=b'], hc: '/tmp/hc',
   });
   for (const args of [[], ['--parent'], ['--parent', 't1', '--for', '-1'], ['--parent', 't1', '--for', 'NaN'],
     ['--parent', 't1', '--for', 'Infinity'], ['--parent', 't1', '--for', '9999999999'],
@@ -222,23 +222,22 @@ test('stall fires once per unchanged stopped period without polling', async t =>
     events: [{ delay: 180, line: event('idle', 1, 10) }] });
   const { stdout, calls } = await mock.run('--stall', '0.1', '--for', '0.7');
   assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 1);
-  assert.match(stdout, /stall 0.1s：团队无人在工作（parent 与全部子成员均已停）— 请分派新工作，或用一次真实提问把阻塞变成用户决策。/u);
   assert.equal(calls.filter(call => call[0] === 'get').length, 2);
 });
 
-test('working parent and child cancel stall and later stopped periods rearm it', async t => {
-  const mock = await fixture(t, { children: [child('idle')], hold: true, events: [
-    { line: { terminal: { address: 't1', status: 'working' } } },
-    { delay: 220, line: { terminal: { address: 't1', status: 'idle' } } },
-    { delay: 170, line: event('working') },
-    { delay: 180, line: event('idle', 3, 30) },
-    { delay: 170, line: event('idle', 4, 40) },
-  ] });
-  const { stdout } = await mock.run('--stall', '0.1', '--for', '1.2');
-  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 3);
+test('working and status chatter do not suppress or renew the delivery check', async t => {
+  const mock = await fixture(t, { parent: { address: 't1', state: 'live', status: 'working' }, hold: true,
+    events: [
+      { delay: 80, line: event('blocked', 1, 11) },
+      { delay: 80, line: event('working', 1, 12) },
+      { delay: 80, line: { terminal: { address: 't1', status: 'idle', turn: 2 } } },
+      { delay: 80, line: event('working', 2, 20) },
+    ] });
+  const { stdout } = await mock.run('--stall', '0.15', '--for', '0.9');
+  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 1);
 });
 
-test('blocked groups remind once per turn and wait for all working members', async t => {
+test('blocked groups remind once per turn even while parent is working', async t => {
   const mock = await fixture(t, { parent: { address: 't1', state: 'live', status: 'working' },
     children: [child('blocked')], events: [
       event('blocked', 1, 10),
@@ -250,7 +249,7 @@ test('blocked groups remind once per turn and wait for all working members', asy
   assert.deepEqual(reminders(stdout), Array(2).fill('[relay] blocked：t2 正在等待 — 需要你或用户处理'));
 });
 
-for (const args of [['--stall', '0']]) {
+for (const args of [[], ['--stall', '0']]) {
   test(`stall is disabled with ${JSON.stringify(args)}`, async t => {
     const mock = await fixture(t, { children: [child('idle')], hold: true });
     const { stdout } = await mock.run(...args, '--for', '0.5');
@@ -265,30 +264,49 @@ test('deadline clears a pending stall timer', async t => {
   assert.equal(summary(stdout).reason, 'timeout');
 });
 
-test('finished members do not retain a working status for stall detection', async t => {
+test('all finished members cancel the delivery check', async t => {
   const mock = await fixture(t, { hold: true, events: [{ terminal: 't2', state: 'finished' }] });
   const { stdout } = await mock.run('--stall', '0.1', '--for', '0.6');
-  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 1);
-});
-
-test('a status change restarts the full stall interval', async t => {
-  const mock = await fixture(t, { children: [child('idle')], hold: true,
-    events: [{ delay: 250, line: event('idle', 2, 20) }] });
-  const { stdout } = await mock.run('--stall', '0.4', '--for', '0.65');
   assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 0);
 });
 
-test('runs when invoked through a symlinked skill path', async t => {
+test('status counter changes do not restart the delivery interval', async t => {
+  const mock = await fixture(t, { children: [child('idle')], hold: true,
+    events: [{ delay: 250, line: event('idle', 2, 20) }] });
+  const { stdout } = await mock.run('--stall', '0.4', '--for', '0.65');
+  assert.equal(reminders(stdout).filter(line => line.startsWith('[relay] stall')).length, 1);
+});
+
+test('symlinked entry reports ready once after stream snapshot and then stops', async t => {
+  const snapshot = { terminals: [{ address: 't1', state: 'live' }, child()] };
+  const mock = await fixture(t, { events: [{ delay: 80, line: snapshot }, snapshot], hold: true });
   const dir = await mkdtemp(join(tmpdir(), 'relay-link-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const link = join(dir, 'relay_watch.mjs');
   await symlink(script, link);
-  const result = await new Promise(resolve => {
-    const child = spawn(process.execPath, [link, '--help']);
-    let stdout = '';
-    child.stdout.on('data', chunk => { stdout += chunk; });
-    child.once('close', code => resolve({ stdout, code }));
+  const { stdout } = await exec(process.execPath, [link, '--hc', mock.hc, '--for', '0.6'], {
+    env: mock.env, timeout: 5000,
   });
-  assert.equal(result.code, 0);
-  assert.match(result.stdout, /Usage: relay_watch\.mjs/);
+  assert.equal(stdout.split('\n').filter(line => line.startsWith('[relay] ready ')).length, 1);
+  assert.equal(summary(stdout).reason, 'timeout');
+  assert.deepEqual(reminders(stdout), []);
+});
+
+test('a stream exiting before snapshot never claims readiness', async t => {
+  const mock = await fixture(t);
+  const { stdout } = await mock.run();
+  assert.ok(!stdout.includes('[relay] ready '));
+  assert.equal(summary(stdout).reason, 'stream_end');
+});
+
+test('no active members produce no delivery check', async t => {
+  const mock = await fixture(t, { children: [], hold: true });
+  const { stdout } = await mock.run('--stall', '0.1', '--for', '0.5');
+  assert.deepEqual(reminders(stdout), []);
+});
+
+test('excluded members cannot trigger blocked or delivery reminders', async t => {
+  const mock = await fixture(t, { children: [child('blocked')], hold: true, events: [event('blocked')] });
+  const { stdout } = await mock.run('--expect-label', 'expect_report=yes', '--stall', '0.1', '--for', '0.5');
+  assert.deepEqual(reminders(stdout), []);
 });

@@ -64,6 +64,34 @@ function questionFacts(tool, args) {
 }
 
 export function normalize(record, source, ref, observedAt = Date.now()) {
+  if (source.format === 'task-runtime') {
+    if (record.type !== 'task_projection') return [];
+    const state = (value, allowed) => allowed.includes(value) ? value : 'unknown';
+    const id = value => typeof value === 'string' && /^[\w.:-]{1,100}$/u.test(value) ? value : null;
+    const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const data = { task_id: id(record.task_id), project_id: id(record.project_id), revision: count(record.revision), control_epoch: count(record.control_epoch),
+      projection_version: count(record.projection_version),
+      responsible: id(record.responsible), executor: id(record.executor),
+      execution: state(record.execution, ['executing', 'waiting', 'stopped', 'unknown']),
+      execution_gap: !Array.isArray(record.execution_runs) || record.execution_runs.some(r => !r || !id(r.run_id) || !id(r.member) || !id(r.evidence_ref) || !finite(r.observed_at)),
+      execution_runs: (Array.isArray(record.execution_runs) ? record.execution_runs : []).filter(r => r && id(r.run_id) && id(r.member)).map(r => ({ run_id: id(r.run_id), member: id(r.member), state: state(r.state, ['executing', 'waiting', 'stopped', 'unknown']), capacity_held: r.capacity_held === true,
+        evidence_ref: id(r.evidence_ref), observed_at: finite(r.observed_at) ? r.observed_at : null, reason: state(r.reason, ['cancel_pending','operation_unknown','tool_pending','executing','waiting','stopped','unknown']) })),
+      reservation_active: typeof record.reservation_active === 'boolean' ? record.reservation_active : null,
+      capacity_held: typeof record.capacity_held === 'boolean' ? record.capacity_held : null,
+      capacity_reason: state(record.capacity_reason, ['cancel_pending', 'operation_unknown', 'tool_pending', 'executing', 'reservation', 'unknown']),
+      state: state(record.state, ['ready', 'active', 'waiting', 'needs_coordination', 'review', 'done', 'cancelled']), paused: record.paused === true,
+      owner: id(record.owner), next_owner: id(record.next_owner), next: state(record.next, ['complete', 'review', 'dependency', 'reconcile', 'work']),
+      version: id(record.version), artifact_ref: id(record.artifact_ref), input_coverage: state(record.input_coverage, ['complete', 'unknown']),
+      acceptance: (record.acceptance ?? []).slice(0, 200).map(a => ({ id: id(a.id), covered: a.covered === true })),
+      run: record.run ? { run_id: id(record.run.run_id), owner: id(record.run.owner), state: state(record.run.state, ['running', 'waiting', 'completed', 'interrupted', 'user_stopped', 'failed', 'unknown']) } : null,
+      deliveries: (record.deliveries ?? []).slice(-200).map(d => ({ delivery_id: id(d.delivery_id), state: state(d.state, ['queued', 'dispatching', 'host_accepted', 'claimed', 'fulfilled', 'held', 'failed', 'unknown', 'superseded']), action: state(d.action, ['review', 'repair', 'continue', 'reconcile', 'dependency', 'dependency_resolved']), recipient: id(d.recipient), revision: count(d.revision) })),
+      waiting: (record.waiting ?? []).slice(0, 200).map(d => ({ id: id(d.id), kind: state(d.kind, ['question','dependency']), provider: id(d.provider), condition_ref: id(d.condition_ref), version: id(d.version), delivery_id: id(d.delivery_id),
+        health: d.health ? { reason: state(d.health.reason, ['identity_changed','provider_unavailable','source_unavailable']), owner: id(d.health.owner), at: count(d.health.at) } : null })),
+      continuations: count(record.continuations), coordinated: record.coordinated === true };
+    const eventKey = [source.id, record.event_id, record.task_id];
+    if (ref.generation > 0) eventKey.push(ref.generation);
+    return [{ id: hash(eventKey), source: source.id, team: source.team, terminal: id(record.owner), identity: id(record.identity), session: id(record.session), role: id(record.role), at: finite(record.at) ? record.at : observedAt, observedAt, kind: 'persistent-task', link: null, data, evidence: { source: source.id, ...ref, digest: hash(record), source_ref: id(record.source_ref) } }];
+  }
   const at = time(record.timestamp ?? record.at);
   const timestamp = at ?? observedAt;
   const session = source.session ?? (record.type === 'session' || record.type === 'session_meta' ? safeName(record.id ?? record.payload?.id) : null);

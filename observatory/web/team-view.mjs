@@ -79,7 +79,23 @@ export function mountTeamView(root, { client, selection = {}, onSelectionChange 
     for (const code of [...new Set(data.coverage.map(x => x.data.code))]) ul.append(el('li', coverageLabels[code] ?? code));
     ul.append(el('li', '接收观察无跨端关联键时不计发送总数；任务、下一步、等待对象和任务用量无明确结构化来源时显示未知。'));
     coverage.append(ul); content.append(coverage);
-    content.append(section('成员与最近事实', 'done 仅表示回合结束。任务仅从成功的 todo 操作计数，标题脱敏；字段保留来源和时间。', data.members.length ? table(['成员 / 会话 / 角色', '状态', '当前任务', '最近动作', '最近结果', '下一步 / 等待对象'], data.members.map(m => [`${m.terminal} / ${m.session ?? '未知'} / ${m.role ?? '未绑定'}`, field(m.fields.status), field(m.fields.task), field(m.fields.action), field(m.fields.result), field(m.fields.waiting)])) : el('p', '当前范围无成员事实；请检查来源与时间筛选。', 'ho-empty')));
+    content.append(section('成员与最近事实', '宿主 done 仅表示回合结束；持久任务与原 todo 观察分别保存。字段保留来源和时间。', data.members.length ? table(['成员 / 会话 / 角色', '宿主状态', '当前任务', '最近动作', '最近结果', '下一步 / 等待对象'], data.members.map(m => [`${m.terminal} / ${m.session ?? '未知'} / ${m.role ?? '未绑定'}`, field(m.fields.status), field(m.fields.persistentTask ?? m.fields.task), field(m.fields.action), field(m.fields.result), field(m.fields.nextAction ?? m.fields.waiting)])) : el('p', '当前范围无成员事实；请检查来源与时间筛选。', 'ho-empty')));
+    const tasks = el('div', undefined, 'ho-tasks');
+    const counts = data.executionSummary;
+    if (counts) tasks.append(el('p', `已确认执行 ${counts.executing} 次 / ${counts.members} 人 · 等待 ${counts.waiting} 项 · 待协调 ${counts.coordination ?? '未知'} 项 · 未知 ${counts.unknown} · 占用运行数 ${counts.held} · 活动资源预留数 ${counts.reservations}${counts.incomplete ? ' · 覆盖不完整' : ''}`));
+    for (const task of data.tasks ?? []) {
+      const card = el('article', undefined, 'ho-task');
+      const executionLabels = { executing: '执行中', waiting: '等待条件', stopped: '已停止', unknown: '未知' };
+      card.append(el('h4', `${task.task_id} · r${task.revision}`), el('p', `任务 ${task.state}${task.paused ? ' · 已暂停' : ''} / 业务执行 ${executionLabels[task.execution] ?? '未知'}`));
+      card.append(el('p', `验收覆盖 ${task.acceptance.filter(a => a.covered).length}/${task.acceptance.length} · 责任 ${task.responsible ?? '未知'} / 本次 run ${task.run?.owner ?? '无记录'}`));
+      card.append(el('p', `占用 ${task.capacity_held == null ? '未知' : task.capacity_held ? `保留（${task.capacity_reason}）` : '已释放'}`));
+      card.append(el('p', `下一动作 ${task.next ?? '未知'} → ${task.next_owner ?? '未知'} · 接续 ${task.continuations ?? '未知'} 次${task.coordinated ? ' · 已请求协调' : ''}`));
+      card.append(el('p', `等待 ${task.waiting.length ? task.waiting.map(d => `${d.kind === 'question' ? '问题' : '依赖'} ${d.condition_ref?.slice(0, 12) ?? '未知'} / ${d.provider ?? '未知'}${d.health ? ` / ${d.health.reason}` : ''}`).join('；') : '无待满足条件'} · 输入覆盖 ${task.input_coverage ?? '未知'}`));
+      card.append(el('p', `交接 ${task.deliveries.length ? task.deliveries.map(d => `${d.action} → ${d.recipient ?? '未知'} / ${d.state}`).join('；') : '无已登记交接'}`));
+      card.append(el('small', `${task.source} · 最后观察 ${date(task.at)} · 事件代次 ${task.observed_generation ?? '未知'} / 当前采集代次 ${task.source_generation ?? '未知'} · 来源状态 ${task.source_status ?? '未知'} · 投影版本 ${task.projection_version ?? '未知'} · 证据 ${task.artifact_ref ? '已登记' : '缺口/未知'}`), ref(task.evidenceId, '查看任务与版本证据'));
+      tasks.append(card);
+    }
+    content.append(section('持久任务与交付', '任务完成、run 结束和交接承接各自举证；这里只展示脱敏事实，完整材料通过本地任务命令读取。', tasks.childNodes.length ? tasks : el('p', '未知 · 当前范围无持久任务来源，不能解释为零任务。', 'ho-empty')));
     content.append(section('通信矩阵', '每行是一条发送方向。接受输入与开始工作来自 SendResult；均不表示已读或业务完成。计数可用键盘打开证据。', data.matrix.length ? table(['发送者 → 接收者', '发送尝试', '宿主接受', '开始工作', '接受状态未知'], data.matrix.map(c => [`${c.sender ?? '未知'} → ${c.target}`, button(String(c.attempts), () => drill(c)), c.accepted, c.started, c.unknown])) : el('p', '没有可证实的发送尝试。动态脚本候选仍列在时间线。', 'ho-empty')));
     const q = data.questionCounts;
     content.append(section('提问与审批', `请求 ${q.requests} · 题目 ${q.items ?? '未知'} · 审批 ${q.approvals} · 已回答 ${q.answered} · 已取消 ${q.cancelled} · 未知 ${q.unknown}。仅统计已支持的工具记录。`, data.questions.length ? table(['时间 / 会话', '类型', '题目数', '结果', '证据'], data.questions.map(e => [`${date(e.at)} / ${e.session ?? '未知'}`, e.data.approval ? '审批' : '提问', e.data.count ?? '未知', labels[e.status] ?? e.status, ref(e.id)])) : el('p', '未发现可解析提问；不证明没有宿主提问或审批。', 'ho-empty')));

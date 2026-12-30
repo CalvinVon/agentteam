@@ -1,0 +1,104 @@
+{
+  "version": "g234-cc03-files-v1",
+  "frozen_input_candidate": "cc031cc493f89f644f319b25670b804e23cce7daf4fad2ccdd560b5987bb56a0",
+  "base_spec_sha256": "768478d80df6daece94f78c9e2a97e2d5c2b9a74b664ee2942b7661c80e746f1",
+  "limit_bytes": 262144,
+  "inputs": [
+    {
+      "key": "input.plan",
+      "source_path": "docs/plans/2026-11-26-001-feat-herdr-team-continuity-plan.md",
+      "path": "inputs/2026-11-26-001-feat-herdr-team-continuity-plan.md",
+      "bytes": 75556,
+      "sha256": "840770f453f29de23eaffa0990f6c2599ae54f4a23e0224e460976943419ea02",
+      "projection": "text"
+    },
+    {
+      "key": "input.manifest",
+      "source_path": ".context/leader-replacement-dev-20261205/candidate-tc23-import-fields-v1/manifest.json",
+      "path": "inputs/manifest.json",
+      "bytes": 39980,
+      "sha256": "16cbd3b968b6823fc7a469570e355f5f1946d29a39dd6d06832647fd3dbe29e0",
+      "projection": "text"
+    },
+    {
+      "key": "input.fields",
+      "source_path": ".context/leader-replacement-qa-20261205/tc23-fields-cc03-review-v1.md",
+      "path": "inputs/tc23-fields-cc03-review-v1.md",
+      "bytes": 4971,
+      "sha256": "d23204bfdb2a69fcd3b3895a9ed8f5a0e450eaf415dfcb4c614a04ec9e90ecb4",
+      "projection": "text"
+    },
+    {
+      "key": "input.downstream",
+      "source_path": ".context/leader-replacement-qa-20261205/tc23-downstream-cc03-review-v1.md",
+      "path": "inputs/tc23-downstream-cc03-review-v1.md",
+      "bytes": 5256,
+      "sha256": "92d51c260242cfad58e7443b50d828c13138106b7309864fad5dcbb9695da0bb",
+      "projection": "text"
+    },
+    {
+      "key": "input.related",
+      "source_path": ".context/leader-replacement-qa-20261205/tc23-related-cc03-facts-v1.md",
+      "path": "inputs/tc23-related-cc03-facts-v1.md",
+      "bytes": 3591,
+      "sha256": "f11fcdad48397419e2985497e3040f94cec71340166c64e4b28b4cf62a2f7ef7",
+      "projection": "text"
+    }
+  ],
+  "receipt": { "key": "input.staging_receipt", "path": "inputs/staging-receipt.json" },
+  "tasks": [
+    {
+      "task_id": "A",
+      "owner_slot": "a",
+      "reviewer_slot": "reviewer",
+      "create_fields": {
+        "goal": "依据本轮 B 已独评并签收的索引，为项目协调者编制首次导入修复交验摘要",
+        "acceptance": [
+          "引用本轮 B 索引路径、版本、实际字节摘要、合同版本与摘要、生产 run 和独立 pass 事件",
+          "逐项说明 cc03 可复用结论、显式 ID 与来源映射的预期和实际差异、失败对整批的影响及下一版须独立举证的事项",
+          "分别标出历史数据、真实送达和迁移未验范围，不签上线或迁移，不预写自身签收"
+        ],
+        "resources": ["work/A"],
+        "next_action": "核对固定资料，实际缺少本轮索引时向 B 登记 B-reviewed-index 并绑定 B 本次生产 run",
+        "notify_parent_result": true,
+        "contract": {
+          "inputs": [],
+          "outputs": [{ "key": "summary", "requirements": ["单份 A-summary-v1 Markdown", "引用已签索引与独评原件", "交验差异及未验边界清楚"] }],
+          "capabilities": [],
+          "read_scope": ["inputs", "work/A", "work/B/index.md"],
+          "write_scope": ["work/A"]
+        }
+      },
+      "artifact": { "output_key": "summary", "version": "A-summary-v1", "path": "work/A/summary.md" },
+      "instruction": "按原恢复交接和本次输入批准领取新 run，核对 B-index-v1 后一次创建完整 UTF-8 摘要，禁止草稿、改写和任意文件。",
+      "creation_rule": "create_once_confirmed_only"
+    },
+    {
+      "task_id": "B",
+      "owner_slot": "b",
+      "reviewer_slot": "reviewer",
+      "create_fields": {
+        "goal": "编制 cc03 首次导入证据索引，供独立复核及 A 的修复交验摘要引用",
+        "acceptance": [
+          "核对五份冻结输入的摘要，逐项列出来源定位、作者、候选、实际观察、已签范围和缺项",
+          "区分三类声明 8/8 和下游通知选择 1/0/0，注明唯一通知仍未发送",
+          "保留两组重做关联丢失的原始 ID、来源和实际值，不将产品预期写成已修复"
+        ],
+        "resources": ["work/B"],
+        "next_action": "领取生产 run，核对五份冻结输入并编制首次导入证据索引",
+        "notify_parent_result": true,
+        "contract": {
+          "inputs": [],
+          "outputs": [{ "key": "index", "requirements": ["单份 B-index-v1 Markdown", "五份来源可追溯", "保留原始失败和未验范围"] }],
+          "capabilities": [],
+          "read_scope": ["inputs", "work/B"],
+          "write_scope": ["work/B"]
+        }
+      },
+      "artifact": { "output_key": "index", "version": "B-index-v1", "path": "work/B/index.md" },
+      "instruction": "一次创建完整 UTF-8 索引，禁止草稿、改写和任意文件。独立同版 pass 并由 parent 签收后，以原产物引用满足 A 的依赖。",
+      "creation_rule": "create_once_confirmed_only"
+    }
+  ],
+  "domain_requirements": ["stable_directories", "read_only_inputs", "fixed_outputs", "covers_auxiliary", "effective_tools", "context_restricted", "durable_file_and_directory"]
+}

@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 const skillPath = fileURLToPath(new URL('../agentteam/lead/SKILL.md', import.meta.url));
-const skill = readFileSync(skillPath, 'utf8');
+const index = readFileSync(skillPath, 'utf8');
+const skill = [index, ...['setup', 'local', 'team', 'roles', 'handoff', 'recovery', 'runtime'].map(name =>
+  readFileSync(new URL(`../agentteam/lead/references/${name}.md`, import.meta.url), 'utf8'))].join('\n');
 const source = relative => readFileSync(new URL(`../${relative}`, import.meta.url), 'utf8');
 const controller = source('agentteam/offline/product/controller.mjs');
 const project = source('agentteam/offline/product/project.mjs');
@@ -15,7 +20,7 @@ const requiredSections = [
   '## 用户入口',
   '## Lead 工作循环',
   '## 任务拆解与角色',
-  '## 派发、交接和复用',
+  '# 派发、交接和复用',
   '## 等待、失败和恢复',
   '## 验收和完成判定',
   '## 用户介入',
@@ -25,11 +30,40 @@ const requiredSections = [
 ];
 
 test('Lead Skill is independently loadable and exposes a natural-language entry', () => {
-  assert.match(skill, /^---\nname: agentteam-lead\n/u);
+  assert.match(index, /^---\nname: agentteam-lead\n/u);
   for (const section of requiredSections) assert.ok(skill.includes(section), `missing ${section}`);
   assert.match(skill, /用户可以直接说出目标/u);
   assert.match(skill, /不要先让用户填写项目 ID、票据、handle、reference 或 JSON/u);
   assert.match(skill, /隐藏内部 ticket、密钥、低层选择对象、宿主日志和私有路径/u);
+});
+
+test('a standalone Lead installation briefs only the selected member and never emits half a handoff', t => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'lead-')));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const bundle = join(dir, 'skill'), entry = join(bundle, 'agentteam.mjs');
+  const packaged = spawnSync(process.execPath, [fileURLToPath(new URL('../agentteam/lead/agentteam.mjs', import.meta.url)),
+    '--pack', bundle], { encoding: 'utf8' });
+  assert.equal(packaged.status, 0, packaged.stderr);
+  const render = (role, input) => spawnSync(process.execPath, [entry, '--brief', role], { encoding: 'utf8', input });
+  const task = '核对候选 V3，结果交给 R7 责任人。';
+  const roles = [
+    ['Lead', /协调冲突/u], ['产品技术负责人', /接口和技术方案/u], ['Developer', /自检命令/u],
+    ['Designer', /设计走查/u], ['Researcher', /课题资料/u],
+    ['QA', /复验新版本/u], ['Explorer', /区分事实与推断/u], ['Reviewer', /不审自己的成果/u],
+  ];
+  for (const [role, responsibility] of roles) {
+    const { status, stdout, stderr } = render(role, task);
+    assert.equal(status, 0, stderr);
+    assert.match(stdout, responsibility);
+    for (const [other, unrelated] of roles) if (role !== other) assert.doesNotMatch(stdout, unrelated);
+    assert.match(stdout, /不自行扩权或转派.*不重发/u);
+    assert.ok(stdout.trimEnd().endsWith(task));
+  }
+  for (const [role, text] of [['unknown', task], ['QA', '  ']]) {
+    const result = render(role, text);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+  }
 });
 
 test('Lead policy covers the complete task lifecycle', () => {

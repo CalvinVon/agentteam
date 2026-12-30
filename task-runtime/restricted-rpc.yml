@@ -1,0 +1,4 @@
+dev:
+  autoqa: false
+mcp:
+  enableProjectConfig: false

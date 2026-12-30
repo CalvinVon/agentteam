@@ -45,6 +45,8 @@ else:
 ''', encoding="utf-8")
         fake.chmod(0o700)
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ.get("PATH", ""), HC_FIXTURE=str(self.fixture), HC_TERMINAL_ID="t1", XDG_STATE_HOME=str(self.root / "state"))
+        self.env.pop("HERDR_TASK_PROJECT", None)
+        self.env.pop("HERDR_TASK_DB", None)
         self.path = self.root / "state" / "herdr-agent-orchestration" / "core-a" / "t1.json"
 
     def write_fixture(self):
@@ -54,6 +56,45 @@ else:
         result = subprocess.run([sys.executable, str(SCRIPT), *args], env=env or self.env, capture_output=True, text=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result
+
+    def test_fixed_team_cannot_reserve_helpers_or_recursively_launch(self):
+        self.data["terminals"]["t1"] = {"address": "t1", "state": "live", "created_ms": 1,
+                                        "labels": {"herdr.space": "demo", "agentteam.controller": "original"},
+                                        "foreground": {"pid": 123}}
+        self.write_fixture()
+        parent = dict(self.env, HERDR_TASK_PROJECT="demo", AGENTTEAM_SEAT="pm")
+        for role, env in [("reviewer", parent), ("tester", dict(parent, AGENTTEAM_SEAT="developer")),
+                          ("developer", dict(parent, HERDR_TASK_DB="existing"))]:
+            result = self.run_cli("prepare", "--role", role, env=env, ok=False)
+            self.assertIn("fixed team", result.stderr)
+            self.assertFalse(self.path.exists())
+        ticket = json.loads(self.run_cli("prepare", "--role", "developer", "--harness", "omp", env=parent).stdout)
+        before = self.path.read_bytes()
+        result = self.run_cli("launch", "--role", "developer", "--launch", ticket["launch"], "--cwd", str(self.root),
+                              "--", "/usr/bin/true", env=dict(parent, AGENTTEAM_SEAT="tester"), ok=False)
+        self.assertIn("fixed team", result.stderr)
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_line_reservations_are_independent_and_bounded(self):
+        self.data["terminals"]["t1"] = {"address": "t1", "state": "live", "created_ms": 1,
+                                        "labels": {"herdr.space": "demo", "agentteam.controller": "original", "agentteam.lines": "2"},
+                                        "foreground": {"pid": 123}}
+        self.write_fixture()
+        env = dict(self.env, HERDR_TASK_PROJECT="demo", AGENTTEAM_SEAT="pm")
+        for slot in ("developer:1", "developer:2", "tester:1", "tester:2"):
+            ticket = json.loads(self.run_cli("prepare", "--role", slot, "--harness", "omp", env=env).stdout)
+            self.assertEqual(ticket["action"], "create")
+            duplicate = json.loads(self.run_cli("prepare", "--role", slot, "--harness", "omp", env=env).stdout)
+            self.assertEqual(duplicate["action"], "reconcile")
+        for slot in ("developer", "tester:0", "tester:3", "developer:01", "lead:1", "designer", "designer:1", "researcher"):
+            self.assertIn("fixed team", self.run_cli("prepare", "--role", slot, env=env, ok=False).stderr)
+        self.assertEqual(len(json.loads(self.path.read_text())), 4)
+        self.data["terminals"]["t1"]["labels"]["agentteam.designer"] = "1"
+        self.write_fixture()
+        for expected in ("create", "reconcile"):
+            result = json.loads(self.run_cli("prepare", "--role", "designer", "--harness", "omp", env=env).stdout)
+            self.assertEqual(result["action"], expected)
+        self.assertEqual(len(json.loads(self.path.read_text())), 5)
 
     def test_roundtrip_and_live_state(self):
         self.run_cli("upsert", "t2", "--role", "reviewer", "--model", "model-a", "--permissions", "read", "--tools", "shell", "--retention", "keep")

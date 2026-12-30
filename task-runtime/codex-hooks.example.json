@@ -1,0 +1,12 @@
+{
+  "description": "Explicit per-project task-runtime hooks; review and trust these exact definitions in Codex before use. Requires HERDR_TASK_ROOT, HERDR_TASK_DB and HERDR_TASK_PROJECT. Does not establish complete tool coverage.",
+  "hooks": {
+    "SessionStart": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 10 }] }],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 10 }] }],
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 10 }] }],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 10 }] }],
+    "Interrupt": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 3 }] }],
+    "PostCompact": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 10 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node \"$HERDR_TASK_ROOT/task-runtime/codex-hook.mjs\"", "timeout": 3 }] }]
+  }
+}

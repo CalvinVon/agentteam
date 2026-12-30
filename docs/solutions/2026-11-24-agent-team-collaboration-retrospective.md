@@ -95,4 +95,5 @@ tags: ["multi-agent", "orchestration", "herdr", "delegation", "workflow"]
 - `references/collaboration.md`：自决与升级、技术路由、缺陷闭环、决策模板
 - `references/deliverables-review.md`：发布与唯一审核交接
 - `docs/pitfalls.md`：逐条现象与修法
+- [Agent 与用户的沟通模式](../knowledge/agent-user-communication.md)：持续维护单入口与成员直达的取舍、统一决策记录和验证方法；新建议不改写本次历史验收结论。
 - `docs/diagrams/defect-loop.html`、`docs/diagrams/message-loop.html`：机制图

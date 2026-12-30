@@ -1,14 +1,14 @@
 ---
 name: agentteam-product-model
-description: AgentTeam 产品定位与协作选型，Lead 统一入口、Team 持续协作、Quick / Swarm / Project 执行策略，自动建队与已有会话共用独立运行时
+description: AgentTeam 产品定位与协作选型，固定业务线、共享设计师、外部研究员的生命周期与上下文隔离，Lead 入口和 Quick / Swarm / Project 策略
 category: architecture
 layer: runtime
 platforms: [all]
 modules: [agentteam/lead/SKILL.md, task-runtime/team.mjs, task-runtime/store.mjs, task-runtime/task-read.mjs, task-runtime/leader-control.mjs]
 symbols: [task_runtime, project_id, task_id, run_id, control_epoch, delivery_id]
-tags: [AgentTeam, 产品定位, 协作选型, 独立运行时, 轻量 Skill, 双入口组队, 自动建队, 已有会话, 自由组队, 项目中心, 跨客户端, Lead, Team, Quick, Swarm, Project, 临时成员, 受控委派]
+tags: [AgentTeam, 产品定位, 协作选型, 独立运行时, 轻量 Skill, 双入口组队, 自动建队, 已有会话, 自由组队, 项目中心, 跨客户端, Lead, Team, Quick, Swarm, Project, 临时成员, 受控委派, 固定业务线, 共享设计师, 外部研究员, 上下文隔离]
 related: [agentteam-host-comparison, agentteam-cross-host-communication, agentteam-shared-board, task-centric-team-architecture, agent-user-communication, agent-team-collaboration]
-updated: 2026-12-28
+updated: 2026-12-31
 ---
 
 # AgentTeam 产品定位与双入口组队
@@ -91,6 +91,20 @@ AgentTeam 希望让用户在熟悉的 AI 工具里组织团队。工作跨越多
 | 同版 QA 已通过，结果尚待合法接收者消费 | 合法接收者按合同核对结果 | 验收通过、通知送达、正式签收分别记录 |
 
 默认只给阶段、待本人处理、风险、当前动作、依赖和下一责任人摘要。授权详情沿原入口展开。成员私有输入、聊天、推理、凭据和未授权路径不出现在共享视图。TL 可持续接受用户输入，无独立工作且只有有效外待时一次返回。程序判断到期、去重和缺失事实，确实要做决策时才需要模型。参见[用户沟通](agent-user-communication.md)和[专业协作](agent-team-collaboration.md)。
+
+## 专业角色与工作周期
+
+本机项目把职责、在岗周期和可见材料分开管理。技术总监兼 PM，每条固定业务线有一名研发和一名独立 QA。总监定接口、资源与集成标准，日常交付和返修由原线直接完成。已有单线仍按三席接续。
+
+| 协作需要 | 归属与上下文 | 交付方式 |
+|---|---|---|
+| 长期维护产品 | 固定线的原生会话持续保留 | 按原任务、版本和审批领取，跨线依赖分开满足 |
+| 多线共用视觉与交互规范 | 用户可在建项时或建项后明确增加一名共享设计师，保留独立会话 | 指定负责验收的业务线，由该线 QA 验收设计产物。多条线可以引用同一版规范，返修回原设计师 |
+| 高上下文的外部调研 | 每个课题新开一次隔离执行，只提供问题和批准资料。研发与设计师可申请，总监在获准额度内选择课题 | 总监收到短结论、方案比较、风险、未结项、建议与证据索引。确认后项目成员可按主题召回。原始资料不随项目历史反复注入 |
+
+例如三条线加设计师共八名常驻成员。用户授权两份并发研究额度后，最多同时有十人工作。闲置额度不启动进程。研究资料不占用研发会话的长期上下文，调研本身仍有费用。是否节省费用要结合真实请求、缓存、用量和账单判断。
+
+本机选型和验证见[技术路线](agentteam-shared-board.md#固定业务线共享设计师与临时研究员)。Alma 普通会话展示结果，保持自主派发关闭。其他宿主的既有线程不能凭聊天记录自动获得项目身份。
 
 ## 运行时分工与可复用资产
 

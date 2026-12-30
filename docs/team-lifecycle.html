@@ -1,0 +1,621 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Herdr Team｜团队如何生长，又何时退场</title>
+<!--
+Design assumptions: PRODUCT-ATLAS-1.1 is the product contract; every event below is simulated.
+Visual thesis: continue the atlas's warm paper, Songti headings and quiet ruled diagrams.
+Content: one persistent role topology, five chapters, eighteen bounded states, a concise event ledger.
+Interaction: explicit stepping or finite playback; stable node positions; no initial autoplay.
+Applied guidance: huashu-design, diagram-design, ce-frontend-design, ui-ux-pro-max and ponytail.
+Scope: this offline design walkthrough creates, messages and closes no real agents or resources.
+-->
+<style>
+:root{--paper:#f5f3ed;--surface:#fffefa;--ink:#292d31;--muted:#62645f;--line:#d8d7cf;--accent:#b64725;--wash:#f1e6db;--ok:#356348;--wait:#835c1e;--mono:ui-monospace,SFMono-Regular,Consolas,monospace}
+*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0;background:var(--paper);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-size:16px;line-height:1.65}
+button,a,summary{-webkit-tap-highlight-color:transparent}button{font:inherit;touch-action:manipulation;cursor:pointer}button:disabled{cursor:default;color:var(--muted);opacity:.5}button,a,summary{outline-offset:4px}button:focus-visible,a:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--accent)}a{color:var(--accent);text-underline-offset:4px}a:hover{color:var(--ink)}[hidden]{display:none!important}h1,h2,h3,p,figure,dl,dd{margin:0}h1,h2{font-family:"Songti SC","STSong",Georgia,serif;line-height:1.22;text-wrap:balance}h1{font-size:clamp(30px,3.2vw,46px);font-weight:700;letter-spacing:-1px}h2{font-size:29px}h3{font-size:14px;font-weight:650}p{text-wrap:pretty}small{font-size:13px}.mono{font-family:var(--mono)}.muted{color:var(--muted)}.eyebrow{font-size:12px;letter-spacing:1.2px;color:var(--accent)}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.skip{position:absolute;left:20px;top:-100px;padding:10px 16px;background:var(--surface);z-index:5}.skip:focus{top:12px}
+.page{max-width:1584px;margin:auto;padding:28px 28px 24px}.masthead{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:22px}.masthead .eyebrow{margin-bottom:10px}.dek{max-width:800px;color:var(--muted);font-size:15px;margin-top:12px}.design-mark{flex:0 0 204px;border-top:2px solid var(--ink);padding-top:8px;font-size:12px;line-height:1.7;color:var(--muted)}.design-mark strong{display:block;color:var(--ink);font-size:13px;font-weight:600}
+.chapters{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--line);border-bottom:1px solid var(--line);margin-bottom:20px}.chapter{min-height:58px;padding:10px 14px;text-align:left;border:0;border-right:1px solid var(--line);background:transparent;color:var(--muted);font-size:14px;line-height:1.5}.chapter:last-child{border-right:0}.chapter span{font-family:var(--mono);font-size:11px;margin-right:10px}.chapter:hover{background:var(--surface);color:var(--ink)}.chapter[aria-current="true"]{background:var(--ink);color:var(--surface)}
+.story{display:grid;grid-template-columns:minmax(0,1fr) 306px;gap:24px;align-items:start}.diagram-column{min-width:0}.stage-frame{border:1px solid var(--line);background:var(--surface)}.stage-bar{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:42px;border-bottom:1px solid var(--line);padding:9px 16px;font-size:12px;color:var(--muted)}.stage-bar strong{color:var(--ink);font-weight:600}.stage-scroll{width:100%;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-color:var(--line) var(--surface)}#lifecycle-stage{display:block;width:100%;min-width:960px;height:auto;aspect-ratio:1000/688;background:var(--surface);font-family:"PingFang SC","Microsoft YaHei",sans-serif}.scroll-hint{display:none;padding:8px 16px 0;font-size:12px;color:var(--muted)}.legend{display:flex;flex-wrap:wrap;gap:8px 18px;padding:11px 16px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}.legend span{display:inline-flex;align-items:center;gap:7px}.sample{display:inline-block;width:18px;height:12px;border:1px solid var(--muted);background:var(--surface)}.sample.user{border-radius:8px}.sample.owner{clip-path:polygon(4px 0,100% 0,100% calc(100% - 4px),calc(100% - 4px) 100%,0 100%,0 4px);background:var(--line)}.sample.qa{border:3px double var(--muted)}.sample.team{border-style:dashed}.sample.route{height:0;border:0;border-top:2px solid var(--accent);width:21px;position:relative}.sample.route:after{content:"";position:absolute;right:0;top:-4px;border-left:5px solid var(--accent);border-top:3px solid transparent;border-bottom:3px solid transparent}
+.svg-kicker{font-size:12px;letter-spacing:1px;fill:var(--muted)}.shape{fill:var(--surface);stroke:var(--ink);stroke-width:1.3}.role-name{font-size:20px;font-weight:600;fill:var(--ink)}.role-sub{font-size:14px;fill:var(--muted)}.role-tag{font-size:12px;fill:var(--muted)}.role-node,.team-node,.runtime-node,.stage-intro,.retired-stamp{opacity:1;visibility:visible;transition:opacity 240ms ease,visibility 240ms ease}.is-absent{opacity:0;visibility:hidden;pointer-events:none}.role-node.is-focus .shape,.team-node.is-focus .team-outline{stroke:var(--accent);stroke-width:2}.role-node.is-focus .shape{fill:var(--wash)}.team-outline{fill:var(--paper);stroke:var(--muted);stroke-width:1.2;stroke-dasharray:5 4}.team-title{font-size:15px;font-weight:600;fill:var(--ink)}.team-status{font-size:13px;fill:var(--muted)}.team-node.is-waiting .team-status,.team-node.is-unknown .team-status{fill:var(--wait);font-weight:600}.team-node.is-unknown .team-outline{stroke:var(--wait);stroke-width:2;stroke-dasharray:8 4}.team-node.is-retired .team-outline{stroke:var(--line);fill:var(--surface)}.team-node.is-retired .team-status{fill:var(--ink)}.member-name{font-size:19px;font-weight:600;fill:var(--ink)}.member-sub{font-size:12px;fill:var(--muted)}.task-main{font-size:15px;fill:var(--ink)}.task-sub{font-size:13px;fill:var(--muted)}.wait-rule{font-size:12px;fill:var(--wait)}.runtime-box{fill:var(--paper);stroke:var(--line)}.runtime-title{font-size:14px;font-weight:600;fill:var(--ink)}.runtime-main{font-size:16px;fill:var(--ink)}.runtime-sub{font-size:13px;fill:var(--muted)}.runtime-node.is-focus .runtime-box{stroke:var(--accent);stroke-width:1.5}.comm-route{opacity:0;visibility:hidden;transition:opacity 220ms ease}.comm-route.is-visible{opacity:1;visibility:visible}.route-line{fill:none;stroke:var(--muted);stroke-width:1.7;marker-end:url(#lifecycle-arrow)}.comm-route.is-accent .route-line{stroke:var(--accent);stroke-width:2.3;marker-end:url(#lifecycle-arrow-accent)}.route-mask{fill:var(--surface)}.route-label{fill:var(--ink);font-size:13px;font-weight:600;text-anchor:middle}.comm-route.is-accent .route-label{fill:var(--accent)}.route-pulse{fill:none;stroke:var(--accent);stroke-width:4;stroke-dasharray:4 420;stroke-linecap:round;opacity:0;pointer-events:none}.comm-route.is-accent.is-visible .route-pulse{animation:message-travel 900ms ease-out 1}@keyframes message-travel{0%{stroke-dashoffset:424;opacity:0}20%{opacity:.65}100%{stroke-dashoffset:0;opacity:0}}
+.controls{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 8px}.control-group{display:flex;flex-wrap:wrap;gap:8px}.control{min-height:44px;min-width:64px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:8px 14px;border-radius:3px;font-size:14px}.control:hover:not(:disabled){border-color:var(--ink)}.control.primary{background:var(--ink);border-color:var(--ink);color:var(--surface)}.control.primary:disabled{background:var(--paper);color:var(--muted);border-color:var(--line)}.control[aria-pressed="true"]{color:var(--accent);border-color:var(--accent);background:var(--surface)}.keyboard-hint{font-size:12px;color:var(--muted);text-align:right}.step-nav{display:flex;gap:6px;max-width:100%;overflow-x:auto;padding:6px 3px 8px;scrollbar-width:thin}.step-button{position:relative;flex:1 0 40px;min-width:40px;min-height:44px;background:transparent;border:1px solid transparent;color:var(--muted);font-family:var(--mono);font-size:12px;border-radius:2px}.step-button:hover{border-color:var(--line);background:var(--surface)}.step-button[aria-current="step"]{border-color:var(--accent);color:var(--accent);background:var(--surface);font-weight:700}.step-button.is-past:after{content:"";position:absolute;bottom:5px;left:calc(50% - 2px);width:4px;height:4px;background:var(--muted);border-radius:50%}
+.step-sidebar{border-top:2px solid var(--ink);padding-top:13px;min-width:0}.step-meta{display:flex;justify-content:space-between;gap:12px;margin-bottom:14px;font-size:12px;color:var(--muted)}.step-meta .phase-label{color:var(--accent)}#step-title{margin-bottom:15px}#step-narrative{font-size:15px;line-height:1.8;margin-bottom:20px}.step-diff{border-top:1px solid var(--line);font-size:13px}.step-diff>div{display:grid;grid-template-columns:65px minmax(0,1fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.step-diff dt{color:var(--muted)}.step-diff dd{line-height:1.7}.boundary{font-size:12px;color:var(--muted);line-height:1.8;margin:15px 0 20px}.boundary strong{font-weight:600;color:var(--ink)}.event-log{border-top:1px solid var(--line);padding-top:12px}.event-log h3{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.event-log h3 span{font-size:11px;font-weight:400;color:var(--muted)}.event-trace{list-style:none;padding:0;margin:0}.event-trace li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px;padding:8px 0;font-size:12px;line-height:1.65}.event-trace .event-number{font-family:var(--mono);color:var(--muted)}.event-trace strong{font-weight:600}.event-trace p{color:var(--muted);margin-top:3px}.playback-note{font-size:12px;color:var(--muted);min-height:22px;margin-top:3px}.sources{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,380px);gap:24px;font-size:12px;color:var(--muted);line-height:1.9}.sources strong{color:var(--ink);font-weight:600}.sources p+p{margin-top:8px}.static-story{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;color:var(--muted);font-size:13px}.static-story summary{cursor:pointer;min-height:44px;padding:8px 0;color:var(--ink)}.static-story ol{columns:2;column-gap:40px;padding-left:24px;margin:10px 0 0}.static-story li{break-inside:avoid;margin:0 0 10px;padding-left:3px}.static-story li strong{color:var(--ink);font-weight:600}.no-js{margin-bottom:18px;padding:14px 18px;background:var(--wash);font-size:14px}.print-note{display:none}
+@media(min-width:1181px) and (max-width:1420px){.story{grid-template-columns:minmax(0,1fr) 280px;gap:20px}.page{padding:24px}.scroll-hint{display:block}}
+@media(max-width:1180px){.story{grid-template-columns:minmax(0,1fr)}.step-sidebar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:32px}.step-sidebar .step-copy{grid-column:1}.step-sidebar .event-log{grid-column:2;grid-row:1;border-top:0;padding-top:0}.step-sidebar .boundary{margin-bottom:0}.scroll-hint{display:block}.sources{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}}
+@media(max-width:700px){.page{padding:20px 16px}.masthead{display:block;margin-bottom:18px}.design-mark{margin-top:16px;max-width:none;border-top:1px solid var(--line);padding-top:9px;display:flex;flex-wrap:wrap;gap:4px 12px}.design-mark strong{display:inline}.design-mark br{display:none}.dek{font-size:14px}.chapters{display:flex;overflow-x:auto;max-width:100%;margin-bottom:16px}.chapter{flex:0 0 154px;min-height:56px}.chapter span{margin-right:7px}.stage-bar{padding:9px 12px;align-items:flex-start}.stage-bar .stage-mode{max-width:134px;text-align:right}.legend{padding:10px 12px;gap:8px 14px}.controls{align-items:flex-start;gap:8px}.control-group{gap:8px}.control{padding:8px 12px;min-width:60px}.keyboard-hint{display:none}.step-sidebar{display:block;padding-top:14px}h2{font-size:30px}#step-narrative{font-size:16px;line-height:1.8}.step-diff{font-size:14px}.step-diff>div{grid-template-columns:70px minmax(0,1fr);gap:12px}.step-sidebar .event-log{border-top:1px solid var(--line);padding-top:14px;margin-top:18px}.event-trace li{font-size:13px}.sources{grid-template-columns:minmax(0,1fr);gap:14px}.static-story ol{columns:1}.step-button{flex-basis:44px;min-width:44px}.stage-scroll{scrollbar-width:auto}.playback-note{font-size:12px}}
+@media(min-width:880px) and (max-width:1180px){.page{padding:20px}.story{grid-template-columns:minmax(0,1fr) 264px;gap:20px}.step-sidebar{display:block}.step-sidebar .event-log{border-top:1px solid var(--line);padding-top:12px;margin-top:16px}.step-sidebar .boundary{margin-bottom:15px}#lifecycle-stage{min-width:860px}.step-diff{font-size:12px}.step-diff>div{grid-template-columns:58px minmax(0,1fr);gap:7px;padding:8px 0}.step-diff dd{line-height:1.6}#step-narrative{font-size:14px;margin-bottom:14px}.step-meta{margin-bottom:12px}#step-title{font-size:27px;margin-bottom:12px}.keyboard-hint{display:none}.event-trace li{font-size:11px;padding:6px 0}.masthead{margin-bottom:16px}.chapters{margin-bottom:16px}.chapter{font-size:13px;padding:9px 10px}.chapter span{margin-right:6px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.route-pulse{display:none!important}}
+@media print{.page{padding:0;max-width:none}.masthead{margin-bottom:14px}.chapters,.controls,.step-nav,.keyboard-hint,.scroll-hint,.playback-note,.skip{display:none!important}.story{display:block}.stage-scroll{overflow:visible}#lifecycle-stage{min-width:0;width:100%}.step-sidebar{display:block;margin-top:20px}.step-sidebar .event-log{display:none}.sources{grid-template-columns:1fr}.static-story{display:block}.static-story>ol{display:block!important;columns:1}.static-story summary{list-style:none}.print-note{display:block;margin-top:10px}.role-node,.team-node,.runtime-node{break-inside:avoid}}
+</style>
+</head>
+<body>
+<a class="skip" href="#walkthrough">跳到互动图解</a>
+<main class="page" id="walkthrough" aria-label="团队生命周期产品设计图解">
+<header class="masthead">
+  <div><div class="eyebrow">HERDR / TEAM LIFECYCLE</div><h1>团队如何生长，又何时退场。</h1><p class="dek">从只有 TL，到两个隔离团队协作交付。沿着同一张图，看清每一次创建、直达沟通、等待、验收与安全退役。</p></div>
+  <div class="design-mark"><strong>模拟产品设计走读</strong>18 步 · 5 个阶段<br>不连接、不创建、不关闭真实 Agent</div>
+</header>
+<noscript><p class="no-js">当前未启用 JavaScript。下图展示最终保留与退役关系；页末「静态阅读」包含全部 18 步。互动播放需要启用脚本，但阅读不需要网络。</p></noscript>
+<nav id="chapter-nav" class="chapters" aria-label="选择故事阶段" hidden></nav>
+<div class="story">
+  <div class="diagram-column">
+    <figure class="stage-frame" aria-labelledby="stage-caption">
+      <div class="stage-bar"><strong id="stage-caption">预约产品 / 持续演化的协作全景</strong><span id="stage-mode" class="stage-mode">静态总览 · 交付后保留与退役</span></div>
+      <p class="scroll-hint" id="scroll-hint">图内可左右滚动；角色位置固定，强调箭头表示本步的实际发送方向。</p>
+      <div class="stage-scroll" tabindex="0" role="region" aria-label="协作关系图，可在此区域左右滚动" aria-describedby="scroll-hint">
+        <svg id="lifecycle-stage" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 688" role="img" aria-labelledby="team-lifecycle-title team-lifecycle-desc">
+          <title id="team-lifecycle-title">团队从创建到安全退役</title>
+          <desc id="team-lifecycle-desc">最终设计关系：PM、产品 Owner、技术 Owner、QA 与团队 A 保留；只有交付验收、义务结清且明确授权的团队 B 执行身份退役，任务与证据继续保留。</desc>
+          <defs>
+            <marker id="lifecycle-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#62645f"/></marker>
+            <marker id="lifecycle-arrow-accent" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#b64725"/></marker>
+          </defs>
+          <text class="svg-kicker" x="40" y="28">组织与专业职责</text>
+          <g id="communication-routes" aria-hidden="true"></g>
+          <g id="node-user" class="role-node">
+            <rect class="shape" x="40" y="60" width="160" height="72" rx="34"/>
+            <text class="role-name" x="120" y="89" text-anchor="middle">用户</text>
+            <text class="role-sub" x="120" y="113" text-anchor="middle">目标 · 反馈 · 授权</text>
+          </g>
+          <g id="node-tl" class="role-node">
+            <rect class="shape" x="376" y="52" width="208" height="88" rx="4"/>
+            <text class="role-tag" x="480" y="76" text-anchor="middle">组织协调</text>
+            <text class="role-name" x="480" y="102" text-anchor="middle">TL = PM</text>
+            <text id="tl-state" class="role-sub" x="480" y="124" text-anchor="middle">协调入口保留</text>
+          </g>
+          <g id="cleanup-policy" class="runtime-node">
+            <rect x="696" y="48" width="264" height="112" rx="3" fill="#f5f3ed" stroke="#d8d7cf"/>
+            <text class="runtime-title" x="712" y="72">退场政策 / 同时看三条分支</text>
+            <text class="role-sub" x="712" y="96">B：安全 + 已授权 → 已退役</text>
+            <text class="role-sub" x="712" y="119">A：无清理授权 → 空闲保留</text>
+            <text class="role-sub" x="712" y="142">待答 / 在途 / unknown → 拒绝释放</text>
+          </g>
+          <g id="node-po" class="role-node">
+            <path class="shape" d="M52 204 H228 L240 216 V288 L228 300 H52 L40 288 V216 Z"/>
+            <text class="role-tag" x="140" y="228" text-anchor="middle">产品判断</text>
+            <text class="role-name" x="140" y="255" text-anchor="middle">产品 Owner</text>
+            <text id="po-state" class="role-sub" x="140" y="281" text-anchor="middle">产品责任保留</text>
+          </g>
+          <g id="node-to" class="role-node">
+            <path class="shape" d="M388 204 H572 L584 216 V288 L572 300 H388 L376 288 V216 Z"/>
+            <text class="role-tag" x="480" y="228" text-anchor="middle">完整方案与技术决策</text>
+            <text class="role-name" x="480" y="255" text-anchor="middle">技术 Owner</text>
+            <text id="to-state" class="role-sub" x="480" y="281" text-anchor="middle">技术责任保留</text>
+          </g>
+          <g id="node-qa" class="role-node">
+            <rect class="shape" x="760" y="204" width="200" height="96" rx="3"/>
+            <rect x="766" y="210" width="188" height="84" rx="1" fill="none" stroke="#d8d7cf"/>
+            <text class="role-tag" x="860" y="228" text-anchor="middle">独立项目验收</text>
+            <text class="role-name" x="860" y="255" text-anchor="middle">QA / 测试</text>
+            <text id="qa-state" class="role-sub" x="860" y="281" text-anchor="middle">验收责任保留</text>
+          </g>
+          <g id="team-a" class="team-node">
+            <rect class="team-outline" x="40" y="368" width="416" height="164" rx="4"/>
+            <text class="team-title" x="64" y="396">TEAM A / 预约</text>
+            <text id="a-state" class="team-status" x="432" y="396" text-anchor="end">空闲保留</text>
+            <g id="member-a" class="role-node">
+              <rect class="shape" x="64" y="424" width="176" height="80" rx="4"/>
+              <text class="member-name" x="152" y="454" text-anchor="middle">研发 A</text>
+              <text id="a-member" class="member-sub" x="152" y="480" text-anchor="middle">身份 A-01 保留</text>
+            </g>
+            <text id="a-work" class="task-main" x="264" y="454">任务 A 证据归档</text>
+            <text id="a-detail" class="task-sub" x="264" y="480">未授权清理 · 保留复用</text>
+            <text id="a-foot" class="wait-rule" x="64" y="520"></text>
+          </g>
+          <g id="team-b" class="team-node is-retired">
+            <rect class="team-outline" x="536" y="368" width="424" height="164" rx="4"/>
+            <text class="team-title" x="560" y="396">TEAM B / 通知</text>
+            <text id="b-state" class="team-status" x="936" y="396" text-anchor="end">已退役</text>
+            <g id="member-b" class="role-node is-absent" aria-hidden="true">
+              <rect class="shape" x="560" y="424" width="176" height="80" rx="4"/>
+              <text class="member-name" x="648" y="454" text-anchor="middle">研发 B</text>
+              <text id="b-member" class="member-sub" x="648" y="480" text-anchor="middle">身份 B-01</text>
+            </g>
+            <g id="retired-stamp" class="retired-stamp">
+              <text class="task-main" x="560" y="454">执行身份已关闭</text>
+              <text class="task-sub" x="560" y="480">仅 B-01 · 不是任务删除</text>
+            </g>
+            <text id="b-work" class="task-main" x="760" y="454">历史与证据保留</text>
+            <text id="b-detail" class="task-sub" x="760" y="480">Owner / QA 继续可达</text>
+          </g>
+          <g id="node-runtime" class="runtime-node">
+            <rect class="runtime-box" x="40" y="552" width="920" height="112" rx="3"/>
+            <text class="runtime-title" x="64" y="580">TASK RUNTIME</text>
+            <text class="role-sub" x="238" y="580">确定性机制 · 不是另一个 Agent</text>
+            <line x1="64" y1="592" x2="936" y2="592" stroke="#d8d7cf"/>
+            <text id="runtime-main" class="runtime-main" x="64" y="618">任务、决定、尝试、交付与验收证据持续保留</text>
+            <text id="runtime-sub" class="runtime-sub" x="64" y="644">再次开工需合法领取；如需重建，分配新身份，不重放未知操作。</text>
+          </g>
+          <g id="stage-intro" class="stage-intro is-absent" aria-hidden="true">
+            <text x="64" y="266" fill="#292d31" font-size="28" font-family="Songti SC,STSong,Georgia,serif">先有目标，再有团队。</text>
+            <text class="role-sub" x="64" y="304">此刻只有一个 TL。产品、技术、测试与研发，都还没有被创建。</text>
+            <text class="role-sub" x="64" y="332">点击「下一步」，沿同一张图看角色与执行单元按需出现。</text>
+          </g>
+        </svg>
+      </div>
+      <figcaption class="legend"><span><i class="sample user" aria-hidden="true"></i>用户入口</span><span><i class="sample owner" aria-hidden="true"></i>专业 Owner</span><span><i class="sample qa" aria-hidden="true"></i>独立 QA</span><span><i class="sample team" aria-hidden="true"></i>隔离执行单元</span><span><i class="sample route" aria-hidden="true"></i>本步通信</span></figcaption>
+    </figure>
+    <div id="playback-controls" class="controls" hidden>
+      <div class="control-group"><button id="step-prev" class="control" type="button" aria-label="上一步">← 上一步</button><button id="step-next" class="control primary" type="button" aria-label="下一步">下一步 →</button><button id="play-toggle" class="control" type="button" aria-pressed="false">播放</button><button id="step-reset" class="control" type="button" aria-label="从第一步重新走读">重新走读</button></div>
+      <p class="keyboard-hint">← → 切换 · Space 播放 / 暂停<br>Home 起点 · End 总览</p>
+    </div>
+    <nav id="step-nav" class="step-nav" aria-label="选择具体步骤" hidden></nav>
+    <p id="playback-note" class="playback-note">静态总览；完整故事见下方「静态阅读」。</p>
+    <p id="live-state" class="sr-only" role="status" aria-live="polite" aria-atomic="true">静态总览：保留必要角色与团队 A；团队 B 仅关闭获准的执行身份。</p>
+    <p class="print-note">打印的是当前所选状态；下面的静态阅读提供完整生命周期。</p>
+  </div>
+  <aside class="step-sidebar" aria-label="当前步骤与事件">
+    <div class="step-copy">
+      <div class="step-meta"><span id="phase-label" class="phase-label">生命周期总览</span><span id="step-count" class="mono">18 STEPS</span></div>
+      <h2 id="step-title">资源可以退场，责任和证据要留下。</h2>
+      <p id="step-narrative">最终，预约产品通过同候选的项目 E2E。PM 依据已有清理授权，仅关闭安全、多余且确属自己创建的团队 B 执行身份。团队 A 空闲保留，产品 Owner、技术 Owner 与 QA 继续可达。</p>
+      <dl id="step-diff" class="step-diff">
+        <div><dt>谁行动</dt><dd id="diff-action">PM 核对归属、义务与既有授权。</dd></div>
+        <div><dt>发送什么</dt><dd id="diff-message">精确到 B-01 的获准关闭动作；保存退役记录。</dd></div>
+        <div><dt>谁决定</dt><dd id="diff-decision">产品由产品 Owner、技术由技术 Owner、验收由 QA 决定。</dd></div>
+        <div><dt>runtime 变化</dt><dd id="diff-runtime">执行身份结束，任务与证据持续存在；保留其他角色和共享服务。</dd></div>
+      </dl>
+      <p class="boundary"><strong>本步边界：</strong><span id="guard-note">空闲或宿主 done 不能推导出关闭权；没有清理授权就保留。这里只展示设计政策。</span></p>
+    </div>
+    <section class="event-log" aria-labelledby="event-heading"><h3 id="event-heading">最近事件 <span>模拟 · 持久事实摘要</span></h3><ol id="event-trace" class="event-trace"><li><span class="event-number">16</span><div><strong>QA 签发候选 R1 验收</strong><p>项目 E2E 结论与逐项证据绑定。</p></div></li><li><span class="event-number">17</span><div><strong>PM 按授权关闭 B-01</strong><p>未完义务核清；其他身份与共享服务保留。</p></div></li><li><span class="event-number">18</span><div><strong>任务历史继续可查</strong><p>新工作重新准入，不复用已关闭身份。</p></div></li></ol></section>
+  </aside>
+</div>
+<footer class="sources">
+  <div><strong>读图约定</strong><p>每个箭头只表示本步由谁向谁交付什么，不是逐级审批链。TL = PM 只协调承接、依赖与资源；专业判断直达对应 Owner。一个执行团队可有一名或多名研发，本例各画一名。</p><p>图中 P1 / P2 / P3、T1 / T2、A-01 / B-01 与所有验收结果均为示例标识和模拟事件；不构成真实授权或运行验收。</p></div>
+  <div><strong>产品合同与思想来源</strong><p><a href="product-overview.html#teams" target="_blank" rel="noopener">产品全貌 · 多团队全景 ↗</a><br><a href="https://x.com/erwinwu000/status/2127418399672463751" target="_blank" rel="noopener noreferrer">Erwin · Multi-Agent Orchestrator ↗</a></p><p>任务 outbox 不等于通用任意消息 mailbox；按需恢复上下文也不承诺跨宿主同步或缓存保留。这些机制的通用化仍需技术审定与实际验收。</p></div>
+</footer>
+<details class="static-story" id="static-story">
+  <summary>静态阅读 · 18 步完整故事与机制边界</summary>
+  <ol>
+    <li><strong>只有 TL。</strong>尚无目标与任务，不预创建专业角色或研发团队。</li>
+    <li><strong>用户把预约目标交给 TL。</strong>PM 登记目标、来源和原始范围；不代定具体产品行为。</li>
+    <li><strong>PM 创建产品 Owner。</strong>按既有授权记录真实身份、职责和项目归属。</li>
+    <li><strong>产品 Owner 直接问用户。</strong>用户确认预约与取消主流程，形成有来源、有适用范围的产品合同 P1。</li>
+    <li><strong>按实际需要补齐技术 Owner 与 QA。</strong>技术 Owner 给完整方案 T1；QA 独立规划整项目 E2E。</li>
+    <li><strong>技术 Owner 提边界，PM 创建 A。</strong>任务、接口、资源、身份和独立 reviewer 绑定后，A 才能承接。</li>
+    <li><strong>先检查，再合法领取。</strong>Runtime 检查合同、身份、权限与资源，派发意图留在 outbox；只向 A 提供其任务所需上下文。</li>
+    <li><strong>研发直接交 QA。</strong>候选 a1 与交接意图同存；QA 忙时保留待领取交付，不让 PM 转发。宿主 done 只是已交付。</li>
+    <li><strong>实际缺陷直接修复复验。</strong>QA 复现重复提交导致两条预约，交 A 修复；新候选 a2 独立复验，保留原失败证据。</li>
+    <li><strong>新需求从产品 Owner 直接进入。</strong>用户要求独立通知模板编辑，形成只适用于该扩展的 P2 决定，保留真实用户来源。</li>
+    <li><strong>按需创建隔离团队 B。</strong>技术 Owner 确认独立可做的模板能力，PM 在已有容量授权内创建 B，独立会话与资源；只共享接口与必要事实。</li>
+    <li><strong>跨团队冲突由技术 Owner 解决。</strong>A、B 的标识字段不一致；技术 Owner 签发 T2：统一 reservation_id，事件按 event_id 去重，并给迁移、回退和验收影响，直接交 A、B 与 QA。</li>
+    <li><strong>A 等待，B 继续。</strong>A 同时等待取消截止时间 Q1 和 QA 的 v2 接口证据；ALL 两项都满足才恢复。B 的模板工作不受此依赖阻断。</li>
+    <li><strong>一个条件已到，也保留等待。</strong>QA 证据到达仅结算对应依赖，Q1 仍待用户；B 的测试通知发送效果 unknown，保留原身份与资源占用，不盲目重发。</li>
+    <li><strong>答案与对账分别结清。</strong>用户直接向产品 Owner 确认提前 30 分钟可取消，形成 P3；B 核对原发送记录，沿原 attempt 结算。ALL 成立后 A 唯一恢复、重新准入；旧尝试迟到不能覆盖新尝试。</li>
+    <li><strong>集成后 QA 独立验收。</strong>预约、取消、模板编辑和通知链在同候选 R1 上执行项目 E2E；QA 结论与产品完成条件逐项映射。</li>
+    <li><strong>仅关闭获准且安全的多余 B。</strong>先核对交付与独立验收、无未承接义务/排队交付/待答/在途/unknown/未结算取消，再由原创建者 PM 核对 B-01 和已有清理授权。本例仅 B 有该授权；否则空闲保留。</li>
+    <li><strong>执行身份退役，任务历史留存。</strong>必要 Owner、QA 与 A 保留，共享服务不关闭。新工作先合法领取；需要重建时使用新身份，不重放未知操作。</li>
+  </ol>
+  <p>Mailbox 思想在本例表现为「QA 忙时交接留队、精确收件人实际领取」，并不声称任意消息 mailbox 已实现。Outbox 将业务结果与下一交接意图一起持久保存；attempt 约束每次执行与迟到结果；上下文只传任务所需的当前版本与增量，已看过的私有历史不会因包过滤消失，因此 A、B 使用独立会话。</p>
+</details>
+</main>
+<script>
+(() => {
+  'use strict';
+  const phases = [
+    {title:'从入口到产品', start:0, end:3},
+    {title:'从方案到开工', start:4, end:6},
+    {title:'从修复到扩展', start:7, end:10},
+    {title:'并行、等待与恢复', start:11, end:14},
+    {title:'验收与安全退场', start:15, end:17}
+  ];
+  const routes = {
+    user_tl:{d:'M200 96 H376', x:288, y:77, w:160},
+    tl_po:{d:'M408 140 V160 Q408 168 400 168 H148 Q140 168 140 176 V204', x:284, y:150, w:168},
+    user_po:{d:'M120 132 V204', x:230, y:187, w:168},
+    po_user:{d:'M80 204 V132', x:190, y:155, w:168},
+    tl_to:{d:'M480 140 V204', x:603, y:184, w:178},
+    tl_qa:{d:'M552 140 V148 Q552 156 560 156 H852 Q860 156 860 164 V204', x:744, y:138, w:176},
+    po_to:{d:'M240 252 H376', x:308, y:234, w:128},
+    to_tl:{d:'M444 204 V140', x:320, y:184, w:168},
+    tl_a:{d:'M376 112 H288 Q280 112 280 120 V340 Q280 348 288 348 H312 Q320 348 320 356 V368', x:356, y:330, w:144},
+    tl_b:{d:'M584 112 H672 Q680 112 680 120 V340 Q680 348 688 348 H824 Q832 348 832 356 V368', x:774, y:330, w:144},
+    to_a:{d:'M424 300 V320 Q424 328 416 328 H200 Q192 328 192 336 V368', x:308, y:353, w:144},
+    to_b:{d:'M552 300 V316 Q552 324 560 324 H816 Q824 324 824 332 V368', x:688, y:350, w:160},
+    b_to:{d:'M736 368 V348 Q736 340 728 340 H568 Q560 340 560 332 V300', x:664, y:306, w:144},
+    a_qa:{d:'M432 368 V352 Q432 344 440 344 H728 Q736 344 736 336 V280 Q736 272 744 272 H760', x:610, y:326, w:160},
+    qa_a:{d:'M760 288 H752 Q744 288 744 296 V348 Q744 356 736 356 H448 Q440 356 440 364 V368', x:870, y:338, w:168},
+    qa_provider:{d:'M760 256 H720 Q712 256 712 264 V340 Q712 348 704 348 H448 Q440 348 440 356 V368', x:610, y:330, w:176},
+    b_qa:{d:'M920 368 V300', x:798, y:338, w:176},
+    qa_tl:{d:'M900 204 V180 Q900 172 892 172 H568 Q560 172 560 164 V140', x:744, y:154, w:184}
+  };
+  const initial = {
+    tl:'协调待命', po:'尚未创建', to:'尚未创建', qa:'尚未创建',
+    aState:'待创建', aMember:'尚未绑定', aWork:'预约主流程', aDetail:'任务 A · 合同 A1', aFoot:'',
+    bState:'待创建', bMember:'尚未绑定', bWork:'独立通知模板', bDetail:'任务 B · 合同 B1',
+    runtimeMain:'尚无任务，不派发', runtimeSub:'目标到来后，才按需创建与绑定执行资源。',
+    aWaiting:false, bUnknown:false, retired:false
+  };
+  const steps = [
+    {
+      title:'此刻，只有一个 TL。',
+      narrative:'还没有项目目标，也没有产品、技术、测试或研发。TL 作为 PM 等待用户输入；组织不会先长出一整套常驻团队。',
+      action:'TL / PM 待命。', message:'尚无任务，不创建、不派发。', decision:'PM 只负责后续协调与资源安排。', runtime:'尚无业务任务；没有执行占用。',
+      guard:'用户和 Runtime 并非新创建的成员。此刻图上只出现 TL 这一位系统角色。',
+      event:'唯一角色：TL', trace:'目标尚未到达，专业角色与执行单元均未创建。',
+      focus:['tl'], flows:[], patch:{}
+    },
+    {
+      title:'用户交目标，TL 留下可追溯的起点。',
+      narrative:'用户说：「做一个可预约、可取消的场地预约产品。」PM 记录目标、来源与原始范围，定位为同一个预约项目；具体行为留给产品 Owner 负责。',
+      action:'用户 → TL / PM。', message:'预约产品目标、原始约束与来源 U1。', decision:'用户决定目标；PM 定位归属与下一责任人。', runtime:'持久目标 G1 建立，来源 U1 不随会话消失。',
+      guard:'收到需求不代表 PM 可以决定取消规则、接口或测试口径。',
+      event:'G1 写入目标与来源', trace:'U1 → 预约项目；产品细节仍待具名 Owner 承接。',
+      focus:['tl','runtime'], flows:[{id:'user_tl',label:'U1：预约产品目标',accent:true}],
+      patch:{tl:'目标已登记 · 定位责任人',runtimeMain:'G1 / 预约项目：目标、原始范围与用户来源 U1 已登记',runtimeSub:'下一动作：由 PM 在既有授权内落实产品 Owner，不预先扩充研发。'}
+    },
+    {
+      title:'先创建能做产品判断的人。',
+      narrative:'PM 按这个目标的实际需要，在已有授权内创建产品 Owner，绑定真实执行身份与项目归属。产品责任从此有明确承接者，TL 继续只持协调摘要。',
+      action:'PM 创建产品 Owner。', message:'目标 G1、职责与获准的产品输入。', decision:'PM 决定授权内的创建 / 复用；产品 Owner 承接产品责任。', runtime:'记录 project、角色、真实身份、创建归属与可达入口。',
+      guard:'新增成本、权限或团队上限需要真实授权；聊天里写一个角色名不等于完成身份绑定。',
+      event:'产品责任由 Owner 承接', trace:'PM 的创建归属被记录；目标 G1 没有换成另一份聊天任务。',
+      focus:['po'], flows:[{id:'tl_po',label:'创建并交付目标 G1',accent:true}],
+      patch:{tl:'产品责任已落实',po:'已绑定 · 产品定义中',runtimeMain:'产品 Owner 已绑定预约项目，创建者 PM 与可达入口已记录',runtimeSub:'G1 继续保存原始目标；专业角色只读取职责所需材料。'}
+    },
+    {
+      title:'产品问题，直接与用户说清。',
+      narrative:'产品 Owner 直接询问预约对象、取消入口与完成条件。用户确认主流程，形成产品合同 P1；尚未明确的取消截止时间保留为缺口，不编一个默认值。',
+      action:'产品 Owner ↔ 用户。', message:'澄清问题、用户答复 U2、产品合同 P1。', decision:'产品 Owner 决定产品行为；用户确认自己的原范围。', runtime:'P1 绑定 U1 / U2、适用项目与版本；未知项继续保留。',
+      guard:'成员之间的解释不能冒充人类答复或新增授权。产品未确定的规则不能被技术默认补齐。',
+      event:'P1 固化产品主流程', trace:'U2 是用户答复；取消截止时间尚未确定，缺口不丢失。',
+      focus:['po'], flows:[{id:'po_user',label:'询问行为与完成条件',accent:true},{id:'user_po',label:'U2：确认产品范围'}],
+      patch:{po:'产品合同 P1 · 缺口可见',runtimeMain:'P1 / 预约与取消主流程：保留用户来源 U1、U2 和适用范围',runtimeSub:'取消截止时间尚未明确；后续交产品 Owner 直接向用户澄清。'}
+    },
+    {
+      title:'按需补齐方案责任与独立验收。',
+      narrative:'产品已经成形，需要技术方案与项目 E2E。PM 创建技术 Owner 和 QA。技术 Owner 从 P1 形成完整可实施方案 T1；QA 自主设计覆盖预约、取消及后续集成的独立 E2E。',
+      action:'PM 创建；技术 Owner 与 QA 各自承接。', message:'P1 → 完整方案 T1；QA 留存项目 E2E 计划。', decision:'技术 Owner 定架构、接口与实现路径；QA 定测试安排。', runtime:'专业角色、方案版本与独立 reviewer 归属写入同项目。',
+      guard:'PM 不做技术拆解、不安排具体测试手段。Runtime 也不是会替 Owner 判断的总协调 Agent。',
+      event:'T1 与独立 E2E 责任就位', trace:'PM 落实资源；技术 Owner 给可实施方案，QA 保持独立。',
+      focus:['to','qa'], flows:[{id:'tl_to',label:'按需创建技术 Owner',accent:true},{id:'tl_qa',label:'按需创建独立 QA'},{id:'po_to',label:'产品合同 P1'}],
+      patch:{tl:'专业责任已落实',to:'完整方案 T1',qa:'独立项目 E2E 策划',runtimeMain:'T1 已明确架构、接口、依赖、实现与验收映射；QA 独立承担项目 E2E',runtimeSub:'专业判断各有归属；Runtime 只保存版本、依赖和获准规则，不扩大权限。'}
+    },
+    {
+      title:'技术 Owner 提边界，PM 创建第一支队。',
+      narrative:'技术 Owner 将预约主流程拆成合同 A1，说明接口、资源、隔离与能力需要。PM 在既有容量内落实 Team A；固定真实执行身份 A-01 与独立 reviewer QA，执行单元第一次出现。',
+      action:'技术 Owner 提执行需求；PM 创建 Team A。', message:'合同 A1、能力边界、资源声明和 reviewer。', decision:'技术 Owner 定拆分与依赖；PM 落实获准资源。', runtime:'project / team A / task A / A-01 / A1 / QA 完成绑定。',
+      guard:'团队是事项执行单元，不必复制 PM、产品 Owner、技术 Owner；创建完成还不代表已合法领取。',
+      event:'Team A 建立真实归属', trace:'A1、A-01 与 QA 绑定；状态仍是待领取。',
+      focus:['a'], flows:[{id:'to_tl',label:'A1：能力与隔离需要'},{id:'tl_a',label:'按合同创建 A-01',accent:true}],
+      patch:{tl:'A 的资源与身份就位',to:'A1 · 接口与依赖明确',aState:'待领取',aMember:'身份 A-01 · 未领取',aDetail:'独立会话 / 预约资源',runtimeMain:'Team A 已创建：任务 A、合同 A1、身份 A-01、独立 reviewer QA',runtimeSub:'创建归属与关闭责任记在 PM 名下；只有完成准入并领取，才进入执行。'}
+    },
+    {
+      title:'先合法领取，再开始执行。',
+      narrative:'Runtime 按既有规则检查当前合同、身份、权限、资源与项目控制。outbox 中的精确交接 D1 被 A-01 实际领取后，才进入 attempt A/1；执行者只获得任务 A 需要的上下文。',
+      action:'Runtime 检查；A-01 领取并实施 A1。', message:'D1：task A / A1 / A-01 的执行交接。', decision:'准入由明确规则判定；产品、技术与授权边界不改变。', runtime:'资源预留、D1 已领取、attempt A/1 开始；身份与版本固定。',
+      guard:'发送成功 ≠ 已领取。任务材料过滤不能抹掉旧会话历史；严格隔离时使用独立会话。',
+      event:'D1 被精确身份实际领取', trace:'身份 / 合同 / 权限 / 资源通过后开始 A/1，只有任务 A 的必要上下文。',
+      focus:['a','runtime'], flows:[{id:'to_a',label:'A1：可实施任务合同',accent:true}],
+      patch:{aState:'执行中',aMember:'attempt A/1',aDetail:'仅本任务必要上下文',runtimeMain:'准入通过：A-01 / task A / 合同 A1 / reviewer QA，D1 已实际领取',runtimeSub:'预约资源已预留；task、attempt、delivery、revision 与项目控制世代分别核对。'}
+    },
+    {
+      title:'研发直接交 QA，PM 不做消息中转。',
+      narrative:'A 提交固定候选 a1 和自检。结果与交给 QA 的下一交接意图一起持久保存；QA 忙时，交接保持待领取，不丢进聊天空隙。宿主显示 done，此时业务仍只是待验收。',
+      action:'研发 A → QA。', message:'候选 a1、自检、剩余项与精确交接 D2。', decision:'A 只声明交付；验收结论由独立 QA 决定。', runtime:'结果与 outbox 意图同存；D2 待领取，任务仍未完成。',
+      guard:'这是 mailbox 思想的具体应用示意；任务交接队列不等于已实现通用任意消息 mailbox。',
+      event:'a1 与 QA 交接意图同存', trace:'QA 忙时 D2 保持排队；host done 不被投影成项目完成。',
+      focus:['a','qa'], flows:[{id:'a_qa',label:'a1 + 自检 → QA',accent:true}],
+      patch:{aState:'已交付 · 待验收',aMember:'候选 a1 · 宿主 done',aDetail:'业务仍未验收完成',qa:'D2 待领取 · 独立验收',runtimeMain:'a1 结果 + D2 交接意图一起保存；QA 忙时保持待领取',runtimeSub:'宿主接受、交付领取、候选通过与项目完成分别记录；PM 只跟踪承接。'}
+    },
+    {
+      title:'真缺陷，直接进入研发—测试闭环。',
+      narrative:'QA 在 a1 复现「重复提交产生两条预约」，将失败证据直接交 A。A 修复实际缺陷、交付 a2；QA 在新候选上独立复验。两次尝试和失败证据都留下，不把历史改写成一直成功。',
+      action:'QA → A 修复 → QA 复验。', message:'缺陷 I1、a1 失败证据、a2 修复与复验结果。', decision:'方案内缺陷由 A 修；是否修复由 QA 独立验证。', runtime:'I1 保留尝试历史；a2 同版本复验通过，项目仍有后续验收。',
+      guard:'本例是实现缺陷。架构问题交技术 Owner，产品口径交产品 Owner，不让 PM 代判。',
+      event:'I1 在 a2 上独立复验通过', trace:'a1 失败与修复尝试保留；局部通过未被当成项目通过。',
+      focus:['a','qa'], flows:[{id:'qa_a',label:'I1：重复提交失败',accent:true},{id:'a_qa',label:'a2：修复后复验'}],
+      patch:{aState:'缺陷修复 · 局部通过',aMember:'a2 · attempt A/2',aWork:'重复提交缺陷已修',aDetail:'a1 失败证据仍保留',qa:'a2 局部复验通过',runtimeMain:'I1：a1 失败 → A 修复 a2 → QA 同候选独立复验通过',runtimeSub:'问题的原因、修复方案、每次尝试与证据保留；原产品缺口和项目 E2E 仍未结清。'}
+    },
+    {
+      title:'新输入，也能从负责的人直接进入。',
+      narrative:'用户直接找到产品 Owner：「再加独立通知模板编辑，之后接预约事件。」产品 Owner 形成 P2，保留用户原文来源 U3、适用范围与版本，并交技术 Owner 设计这项扩展。',
+      action:'用户 → 产品 Owner → 技术 Owner。', message:'U3 新需求；只适用于通知扩展的产品决定 P2。', decision:'产品 Owner 定行为；超出原范围由真实用户明确提出。', runtime:'P2 持久化，引用 U3 与通知范围；已有预约任务不被新聊天覆盖。',
+      guard:'知道责任人时无须先找 TL 审批。只共享有来源的共同规则与必要接口，不广播其他任务私有原文。',
+      event:'U3 形成有范围的 P2', trace:'直达入口仍登记一次；新增通知需求归产品 Owner，技术设计归技术 Owner。',
+      focus:['po'], flows:[{id:'user_po',label:'U3：新增通知模板',accent:true},{id:'po_to',label:'P2：通知扩展'}],
+      patch:{po:'P2 · 通知扩展已确定',to:'据 P2 设计通知能力',runtimeMain:'P2 / 通知扩展：来源 U3、适用范围、责任人与版本已固化',runtimeSub:'任务 A 原输入仍归任务 A；必要共同接口可共享，无关原文不注入新团队。'}
+    },
+    {
+      title:'能独立推进的工作，交给隔离的 B。',
+      narrative:'技术 Owner 明确模板编辑可先独立实施，给出 B1、接口与隔离依据。PM 在已有并行容量授权内创建 Team B：独立会话、身份 B-01 和资源；A 的私有历史不会被顺手带入。',
+      action:'技术 Owner 提能力需要；PM 创建 B；B 合法领取。', message:'B1、接口、独立资源与 QA 验收责任。', decision:'技术 Owner 论证独立性；PM 落实已获准容量。', runtime:'B-01 独立准入与领取；A、B 只共享必要合同和接口。',
+      guard:'隔离取决于合同、资源与信任范围。会话已经看过的历史不会自动忘记；本例不复用 A 的会话。',
+      event:'Team B 独立领取 B1', trace:'两个执行单元，共用专业 Owner 与项目 QA；并非复制整套管理层。',
+      focus:['b'], flows:[{id:'tl_b',label:'按需创建 B-01',accent:true},{id:'to_b',label:'B1：独立模板能力'}],
+      patch:{tl:'A / B 并行资源已落实',to:'A1 / B1 能力边界明确',bState:'独立执行中',bMember:'B-01 · 已合法领取',bWork:'通知模板编辑',bDetail:'独立会话 / 独立资源',runtimeMain:'B-01 领取 task B / B1，独立会话与模板资源；QA 仍负责整个项目',runtimeSub:'共享：产品版本、控制事实与必要接口；不共享：A 的私有输入与无关历史。'}
+    },
+    {
+      title:'跨队接口冲突，技术 Owner 给出具体解法。',
+      narrative:'B 发现自己用 bookingId，而 A 发出 reservation_id。技术 Owner 直接分析原始接口，签发 T2：统一 reservation_id、按 event_id 去重，明确兼容迁移、回退与验收影响，再直交 A、B 和 QA。',
+      action:'B → 技术 Owner；技术 Owner → A / B / QA。', message:'冲突证据 → T2 完整技术决定与 A2 / B2 合同。', decision:'技术 Owner 选定方案并承担集成责任，不把判断退回研发。', runtime:'T2 绑定根因、方案、影响合同与来源；受影响团队重新承接版本。',
+      guard:'PM 只接收依赖和进度影响，不转述接口细节，不拍板技术。产品语义需变更时另交产品 Owner。',
+      event:'T2 解决真实接口冲突', trace:'统一 reservation_id / event_id；兼容、迁移、回退与 QA 影响写入版本决定。',
+      focus:['to'], flows:[{id:'b_to',label:'标识字段冲突'},{id:'to_a',label:'A2：统一事件字段',accent:true},{id:'to_b',label:'B2：去重与兼容合同'}],
+      patch:{to:'技术决定 T2 · 可实施',qa:'按 T2 更新独立 E2E',aState:'按 A2 续做',aMember:'attempt A/3',aWork:'统一 reservation_id',aDetail:'事件按 event_id 去重',bState:'按 B2 续做',bMember:'B2 · 已重新承接',bWork:'模板能力仍独立',bDetail:'接口兼容 T2',runtimeMain:'T2 → A2 / B2 / QA：完整方案变更已版本化，原接口和失败证据继续保留',runtimeSub:'影响合同重新承接；兼容迁移、回退和验收映射具名，不仅是一条「被阻塞」消息。'}
+    },
+    {
+      title:'A 有两个等待条件，B 仍可以前进。',
+      narrative:'A 要完成取消链，仍缺取消截止时间。产品 Owner 向用户提出原问题 Q1；A 还在等待 QA 的 v2 接口兼容证据。这两个条件必须 ALL。B 的模板编辑没有这些依赖，继续独立验证。',
+      action:'产品 Owner 问用户；A 等待；B 继续。', message:'Q1：取消截止时间？依赖：QA 的 v2 接口证据。', decision:'用户答范围，产品 Owner 固化行为；QA 独立签发证据。', runtime:'A = WAITING / ALL；Q1 与 provider 分别持久化，B 继续执行。',
+      guard:'纯等待已结算不计业务执行，但原会话如果仍阻塞或不能安全切换，不能塞入另一项工作。',
+      event:'A 等待 ALL，B 独立推进', trace:'Q1 与 QA-provider 两项均待满足；B 的模板验证无相关依赖。',
+      focus:['a','b'], flows:[{id:'po_user',label:'Q1：确认取消截止时间',accent:true},{id:'b_qa',label:'B：独立模板验证'}],
+      patch:{po:'Q1 原问题待用户答复',qa:'v2 接口验证中',aState:'等待 · ALL',aMember:'A/3 已结算为等待',aWork:'Q1：等待用户',aDetail:'QA v2：等待提供者',aFoot:'ALL：两项匹配后才恢复',aWaiting:true,bState:'独立推进',bMember:'模板候选已交付',bWork:'模板编辑已完成',bDetail:'独立验证进行中',runtimeMain:'A 等待 ALL（Q1 用户答复 + QA v2 证据）；B 不依赖它们，继续执行',runtimeSub:'两项条件单独保存；已结算纯等待与业务执行分列，不把 A 的等待变成全项目暂停。'}
+    },
+    {
+      title:'证据已到，问题仍在；unknown 也不释放容量。',
+      narrative:'QA 的 v2 证据先到了，A 只结清这一项，Q1 仍待答。同时 B 的测试通知已发出但回执丢失，效果 unknown。PM 只协调具名核实人与依赖影响；风险容量继续保留。',
+      action:'QA → A；B 核实原效果；PM 协调承接。', message:'匹配 v2 的 provider 结果；原发送引用与核实责任人。', decision:'QA 只决定对应证据；PM 不代判发送成功或替用户回答。', runtime:'A 保持 ALL 等待；B = unknown，身份与资源占用保持。',
+      guard:'QA 结果不能回答 Q1；模型说完成、宿主 done、超时或新增 issue，都不能清除 unknown 或未结算取消。',
+      event:'provider 已满足；unknown 占用保留', trace:'Q1 未答不恢复 A；B 不冲突重派、不盲目重发原通知。',
+      focus:['runtime'], flows:[{id:'qa_provider',label:'v2 证据：只结算此依赖',accent:true}],
+      patch:{qa:'v2 证据已交付',aDetail:'QA v2：已满足',aFoot:'QA 到达 ≠ 全部条件成立',bState:'unknown · 占用保留',bMember:'原发送 attempt 未结算',bWork:'通知发送效果未知',bDetail:'保留身份与资源',bUnknown:true,runtimeMain:'A：provider 已满足 / Q1 仍待答；B：unknown，原身份与资源继续占用',runtimeSub:'具名执行者核对原发送效果；PM 仅协调责任人与依赖，不用释放容量掩盖未知风险。'}
+    },
+    {
+      title:'答案与对账，各自结清后再恢复。',
+      narrative:'用户直接答产品 Owner：「提前 30 分钟可取消」，形成 P3。B 通过原发送记录确认通知已生效，沿原 attempt 结算而不重发。A 的两项条件终于匹配，Runtime 形成唯一恢复交接并重新准入。',
+      action:'用户 → 产品 Owner；B 对账；Runtime 恢复 A。', message:'Q1 的真实答复 U4 / P3；原 attempt 效果核实记录。', decision:'产品 Owner 固化用户行为；原效果由具名核实者带证据结算。', runtime:'ALL 成立且授权有效；A/4 开始，B 原 unknown 已证据化结清。',
+      guard:'恢复只补当前任务必要增量；旧 attempt 的迟到结果只归旧尝试，不能覆盖 A/4 或重放已生效操作。',
+      event:'P3 + 原效果结算 → 唯一恢复', trace:'Q1 与 provider 均满足后重新准入；不重问、不重复恢复、不重发通知。',
+      focus:['a','runtime'], flows:[{id:'user_po',label:'U4：提前 30 分钟',accent:true},{id:'to_a',label:'A2 + P3：合法恢复'}],
+      patch:{po:'P3 · 取消行为已明确',aState:'唯一恢复交接',aMember:'attempt A/4',aWork:'Q1：用户已明确',aDetail:'QA v2：版本匹配',aFoot:'ALL 成立 + 授权有效 + 重新准入',aWaiting:false,bState:'原效果已结算',bMember:'沿原 attempt 对账',bWork:'原通知确已生效',bDetail:'核实结算 · 未重发',bUnknown:false,runtimeMain:'Q1 / U4 / P3 + QA v2 均匹配；授权仍有效，唯一恢复交接启动 A/4',runtimeSub:'B 沿原 attempt 核实并结算效果；旧结果不能覆盖新尝试，不重放已生效的发送。'}
+    },
+    {
+      title:'合起来，再由 QA 独立验整个产品。',
+      narrative:'A、B 按 T2 完成集成，提交同候选 R1。QA 自主验证预约、取消边界、模板编辑、事件去重与通知全链，并逐项对照 P1 / P2 / P3。只有独立项目 E2E 成立，才报告产品完成。',
+      action:'A / B 交付 R1；QA 独立项目 E2E。', message:'同候选产物、自检、逐项证据与独立验收结论。', decision:'QA 决定验收结论；PM 承接里程碑，不替 QA 判通过。', runtime:'任务交付与验收绑定 R1；原义务、交接和证据逐项结算。',
+      guard:'本例的「通过」是模拟设计状态。真实交付需要实际同候选证据，不能拼接不同版本或只看宿主 done。',
+      event:'QA 对 R1 签发项目 E2E 结论', trace:'预约 / 取消 / 模板 / 通知覆盖成立；项目完成有独立证据。',
+      focus:['qa'], flows:[{id:'a_qa',label:'A：同候选 R1'},{id:'b_qa',label:'B：集成产物与自检'},{id:'qa_tl',label:'独立项目 E2E 结论',accent:true}],
+      patch:{tl:'验收里程碑已承接',qa:'项目 E2E：通过 R1',aState:'交付且独立验收',aMember:'R1 · 版本证据齐备',aWork:'预约 / 取消 / 通知',aDetail:'同候选项目 E2E 通过',aFoot:'',bState:'交付且独立验收',bMember:'R1 · 版本证据齐备',bWork:'模板与事件链',bDetail:'未完义务已核清',runtimeMain:'候选 R1：P1 / P2 / P3、T2 与项目 E2E 逐项映射，QA 独立签发结论',runtimeSub:'业务交付 / 独立验收 / 运行效果结算分别成立；不因 E2E 通过就自动关闭执行者。'}
+    },
+    {
+      title:'何时关闭？安全、归属和授权同时成立。',
+      narrative:'B 已交付并独立验收，且无未承接义务、排队交付、待答、在途、unknown 或未结算取消。原创建者 PM 再核对确切身份 B-01；本例已有针对该多余身份的清理授权，才关闭 B。A 无此授权，空闲保留。',
+      action:'原创建者 PM 核清安全条件与 B-01 归属。', message:'仅针对 B-01 的获准关闭动作与退役记录。', decision:'已有保留规则 / 真实清理授权约束 PM；QA 仅提供独立验收结论。', runtime:'B-01 结束，释放已结清占用；任务 B、决定、交付与证据保留。',
+      guard:'默认复用或保留。缺清理授权就空闲保留；done / idle 不授予关闭权。不能关闭共享服务或其他团队。',
+      event:'获准的 B-01 安全退役', trace:'仅关闭原创建归属内的精确身份；A、Owner、QA 与共享服务保留。',
+      focus:['tl'], flows:[],
+      patch:{tl:'授权内关闭 B-01',po:'产品责任保留',to:'技术责任保留',qa:'验收责任保留',aState:'空闲保留',aMember:'身份 A-01 保留',aWork:'任务 A 证据归档',aDetail:'未授权清理 · 保留复用',bState:'已退役',bWork:'历史与证据保留',bDetail:'Owner / QA 继续可达',retired:true,runtimeMain:'B-01 退役记录：交付 + 独立验收 + 义务核清 + 精确归属 + 既有清理授权',runtimeSub:'仅关闭获准的 B 执行身份；任务与证据不删除，Owner、QA、A 和共享服务继续保留。'}
+    },
+    {
+      title:'执行者可以退场，产品仍然有人负责。',
+      narrative:'同一张图从一个 TL，长出专业 Owner、独立 QA 与两个执行单元，再安全收回多余的 B。任务不依附成员寿命。新事项仍可找 TL 或直达责任人；复用需重新准入，需要重建则使用新的合法身份。',
+      action:'TL 协调入口保留；Owner / QA 持续可达。', message:'后续输入仍关联来源、范围、版本与明确责任人。', decision:'产品、技术、测试各守其责；资源复用服从现有授权。', runtime:'历史持续可查；关闭的身份不复用，未知操作不自动重放。',
+      guard:'这是产品设计的全生命周期走读，不是实时控制台，也没有创建、发送或关闭任何实际 Agent。',
+      event:'责任与历史持续存在', trace:'B 的执行身份结束，任务事实仍在；下一次工作从合法准入开始。',
+      focus:[], flows:[],
+      patch:{tl:'协调入口保留',runtimeMain:'任务、决定、尝试、交付与验收证据持续保留',runtimeSub:'再次开工需合法领取；如需重建，分配新身份，不重放未知操作。'}
+    }
+  ];
+  const byId = id => document.getElementById(id);
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const stage = byId('lifecycle-stage');
+  const live = byId('live-state');
+  const playButton = byId('play-toggle');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  const roleElements = {
+    user:byId('node-user'), tl:byId('node-tl'), po:byId('node-po'), to:byId('node-to'),
+    qa:byId('node-qa'), a:byId('team-a'), b:byId('team-b'), runtime:byId('node-runtime')
+  };
+  const firstSeen = {user:1,tl:0,po:2,to:4,qa:4,a:5,b:10,runtime:1};
+  const textTargets = {
+    tl:'tl-state',po:'po-state',to:'to-state',qa:'qa-state',aState:'a-state',aMember:'a-member',
+    aWork:'a-work',aDetail:'a-detail',aFoot:'a-foot',bState:'b-state',bMember:'b-member',
+    bWork:'b-work',bDetail:'b-detail',runtimeMain:'runtime-main',runtimeSub:'runtime-sub'
+  };
+  const routeElements = {};
+  let index = 0;
+  let playing = false;
+  let timer = null;
+  const hold = 10000;
+
+  function svgElement(tag, attributes) {
+    const element = document.createElementNS(svgNS, tag);
+    Object.entries(attributes).forEach(([name,value]) => element.setAttribute(name,value));
+    return element;
+  }
+  Object.entries(routes).forEach(([id,route]) => {
+    const group = svgElement('g', {class:'comm-route','data-route':id});
+    group.append(svgElement('path', {class:'route-line',d:route.d}));
+    group.append(svgElement('path', {class:'route-pulse',d:route.d,pathLength:'424'}));
+    group.append(svgElement('rect', {class:'route-mask',x:route.x-route.w/2,y:route.y-19,width:route.w,height:28,rx:2}));
+    const label = svgElement('text', {class:'route-label',x:route.x,y:route.y});
+    group.append(label);
+    byId('communication-routes').append(group);
+    routeElements[id] = {group,label};
+  });
+  const chapterButtons = phases.map((phase,i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'chapter';
+    const number = document.createElement('span');
+    number.textContent = String(i+1).padStart(2,'0');
+    button.append(number, document.createTextNode(phase.title));
+    button.setAttribute('aria-label',`${phase.title}，第 ${phase.start+1} 至 ${phase.end+1} 步`);
+    button.addEventListener('click',() => goTo(phase.start));
+    byId('chapter-nav').append(button);
+    return button;
+  });
+  const stepButtons = steps.map((step,i) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'step-button';
+    button.textContent = String(i+1).padStart(2,'0');
+    button.title = `${i+1}. ${step.title}`;
+    button.setAttribute('aria-label',`第 ${i+1} 步：${step.title}`);
+    button.addEventListener('click',() => goTo(i));
+    byId('step-nav').append(button);
+    return button;
+  });
+  function setVisible(element,visible) {
+    element.classList.toggle('is-absent',!visible);
+    element.setAttribute('aria-hidden',String(!visible));
+  }
+  function clearTimer() {
+    if (timer !== null) window.clearTimeout(timer);
+    timer = null;
+  }
+  function updatePlayback() {
+    playButton.textContent = playing ? '暂停' : index === steps.length-1 ? '播放已结束' : '播放';
+    playButton.setAttribute('aria-pressed',String(playing));
+    playButton.disabled = reducedMotion.matches || (!playing && index === steps.length-1);
+    byId('step-prev').disabled = index === 0;
+    byId('step-next').disabled = index === steps.length-1;
+    byId('stage-mode').textContent = `第 ${index+1} / ${steps.length} 步 · ${playing ? '播放中' : '已暂停'}`;
+    byId('playback-note').textContent = reducedMotion.matches
+      ? '已遵循减少动态效果：关闭动画与自动播放，仍可手动逐步阅读。'
+      : index === steps.length-1
+        ? '走读结束，播放已停止。可选择任意步骤，或「重新走读」。'
+        : playing
+          ? '每 10 秒前进一步，末步自动停止；离开页面会暂停。'
+          : '可手动逐步阅读，也可播放；播放从当前步继续，末步停止。';
+  }
+  function pause(announce = true) {
+    clearTimer();
+    playing = false;
+    updatePlayback();
+    if (announce) live.textContent = `已暂停。第 ${index+1} 步，共 ${steps.length} 步：${steps[index].title}`;
+  }
+  function render(announce = true) {
+    const step = steps[index];
+    const state = {...initial};
+    for (let i=0;i<=index;i++) Object.assign(state,steps[i].patch);
+    if (index === steps.length-1) {
+      clearTimer();
+      playing = false;
+    }
+    const phaseIndex = phases.findIndex(phase => index >= phase.start && index <= phase.end);
+    byId('phase-label').textContent = `${String(phaseIndex+1).padStart(2,'0')} / ${phases[phaseIndex].title}`;
+    byId('step-count').textContent = `${String(index+1).padStart(2,'0')} / ${steps.length}`;
+    byId('step-title').textContent = step.title;
+    byId('step-narrative').textContent = step.narrative;
+    byId('diff-action').textContent = step.action;
+    byId('diff-message').textContent = step.message;
+    byId('diff-decision').textContent = step.decision;
+    byId('diff-runtime').textContent = step.runtime;
+    byId('guard-note').textContent = step.guard;
+    Object.entries(textTargets).forEach(([key,id]) => { byId(id).textContent = state[key]; });
+    Object.entries(roleElements).forEach(([key,element]) => {
+      setVisible(element,index >= firstSeen[key]);
+      element.classList.toggle('is-focus',step.focus.includes(key));
+    });
+    setVisible(byId('stage-intro'),index === 0);
+    setVisible(byId('member-a'),index >= firstSeen.a);
+    setVisible(byId('member-b'),index >= firstSeen.b && !state.retired);
+    setVisible(byId('retired-stamp'),state.retired);
+    setVisible(byId('cleanup-policy'),index >= 16);
+    byId('team-a').classList.toggle('is-waiting',state.aWaiting);
+    byId('team-b').classList.toggle('is-unknown',state.bUnknown);
+    byId('team-b').classList.toggle('is-retired',state.retired);
+    Object.entries(routeElements).forEach(([id,route]) => {
+      const flow = step.flows.find(item => item.id === id);
+      route.group.classList.toggle('is-visible',Boolean(flow));
+      route.group.classList.toggle('is-accent',Boolean(flow && flow.accent));
+      route.label.textContent = flow ? flow.label : '';
+    });
+    chapterButtons.forEach((button,i) => button.setAttribute('aria-current',String(i === phaseIndex)));
+    stepButtons.forEach((button,i) => {
+      if (i === index) button.setAttribute('aria-current','step');
+      else button.removeAttribute('aria-current');
+      button.classList.toggle('is-past',i < index);
+    });
+    const trace = byId('event-trace');
+    trace.replaceChildren();
+    for (let i=Math.max(0,index-2);i<=index;i++) {
+      const row = document.createElement('li');
+      const number = document.createElement('span');
+      number.className = 'event-number';
+      number.textContent = String(i+1).padStart(2,'0');
+      const content = document.createElement('div');
+      const title = document.createElement('strong');
+      title.textContent = steps[i].event;
+      const detail = document.createElement('p');
+      detail.textContent = steps[i].trace;
+      content.append(title,detail);
+      row.append(number,content);
+      trace.append(row);
+    }
+    const visibleRoles = Object.keys(firstSeen).filter(key => index >= firstSeen[key]);
+    stage.dataset.index = String(index);
+    stage.dataset.visibleRoles = visibleRoles.join(' ');
+    stage.dataset.teamA = state.aState;
+    stage.dataset.teamB = state.bState;
+    byId('team-lifecycle-desc').textContent = `${step.title}${step.narrative} 当前运行时：${step.runtime}`;
+    updatePlayback();
+    if (announce) live.textContent = `第 ${index+1} 步，共 ${steps.length} 步：${step.title} ${step.runtime}`;
+  }
+  function schedule() {
+    clearTimer();
+    if (!playing || index === steps.length-1 || document.hidden || reducedMotion.matches) {
+      if (playing) pause(false);
+      return;
+    }
+    timer = window.setTimeout(() => {
+      timer = null;
+      if (!playing) return;
+      index += 1;
+      render(false);
+      schedule();
+      if (!playing && index === steps.length-1) live.textContent = `播放结束。${steps[index].title}`;
+    },hold);
+  }
+  function goTo(value) {
+    if (!Number.isInteger(value)) return;
+    pause(false);
+    index = Math.max(0,Math.min(steps.length-1,value));
+    render();
+  }
+  function next() { goTo(index+1); }
+  function prev() { goTo(index-1); }
+  function reset() { goTo(0); }
+  function togglePlayback() {
+    if (playing) { pause(); return; }
+    if (reducedMotion.matches || document.hidden || index === steps.length-1) return;
+    playing = true;
+    updatePlayback();
+    live.textContent = `开始播放，从第 ${index+1} 步继续；末步自动停止。`;
+    schedule();
+  }
+  byId('step-next').addEventListener('click',next);
+  byId('step-prev').addEventListener('click',prev);
+  byId('step-reset').addEventListener('click',reset);
+  playButton.addEventListener('click',togglePlayback);
+  document.addEventListener('keydown',event => {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented) return;
+    const target = event.target;
+    if (target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),a,summary')) return;
+    // Preserve horizontal keyboard scrolling inside the diagram's explicit scroll region.
+    if (target.classList.contains('stage-scroll') && ['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) return;
+    if ((event.key === ' ' || event.code === 'Space') && target.closest('button')) return;
+    let handled = true;
+    if (event.key === 'ArrowRight') next();
+    else if (event.key === 'ArrowLeft') prev();
+    else if (event.key === 'Home') reset();
+    else if (event.key === 'End') goTo(steps.length-1);
+    else if (event.key === ' ' || event.code === 'Space') togglePlayback();
+    else if (event.key.toLowerCase() === 'r') reset();
+    else handled = false;
+    if (handled) event.preventDefault();
+  });
+  document.addEventListener('visibilitychange',() => { if (document.hidden) pause(false); });
+  window.addEventListener('pagehide',() => pause(false));
+  reducedMotion.addEventListener('change',() => { pause(false); });
+  window.lifecycleDemo = Object.freeze({
+    getState:() => ({index,total:steps.length,playing,title:steps[index].title}),
+    next,prev,reset,goTo,pause:() => pause()
+  });
+  render(false);
+  byId('chapter-nav').hidden = false;
+  byId('playback-controls').hidden = false;
+  byId('step-nav').hidden = false;
+  document.documentElement.classList.add('lifecycle-ready');
+  live.textContent = `第 1 步，共 ${steps.length} 步：${steps[0].title}`;
+})();
+</script>
+</body>
+</html>

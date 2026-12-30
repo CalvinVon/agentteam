@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>团队问题档案与必要持久执行 · I1 导览</title>
+<style>
+:root{--paper:#f5f5f5;--ink:#2d3142;--muted:#686d78;--line:#d9d9d9;--accent:#bf4520;--card:#fff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif}
+main{max-width:980px;margin:0 auto;padding:40px 24px 64px}
+a{color:var(--accent)}
+h1{font-size:2.05rem;line-height:1.2;margin:.2em 0 .5em}
+h2{font-size:1.35rem;margin:2.4em 0 .7em;padding-top:.2em;border-top:1px solid var(--line)}
+h3{font-size:1.05rem;margin:1.4em 0 .4em}
+p{margin:.55em 0}
+.eyebrow{font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:0}
+.lead{font-size:1.14rem}
+.muted{color:var(--muted);font-size:.92rem}
+.note{border-left:3px solid var(--accent);background:var(--card);padding:12px 16px;margin:18px 0}
+nav{display:flex;flex-wrap:wrap;gap:6px 14px;margin:22px 0;font-size:.9rem}
+nav a{text-decoration:none}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;margin:16px 0}
+.card{background:var(--card);border:1px solid var(--line);padding:14px 16px}
+.card h3{margin-top:0}
+.table-wrap{overflow-x:auto;margin:14px 0}
+table{border-collapse:collapse;width:100%;background:var(--card);font-size:.92rem}
+th,td{border:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
+th{background:#ececec;font-weight:600}
+.unit{background:var(--card);border:1px solid var(--line);padding:14px 16px;margin:12px 0}
+.unit small{color:var(--muted)}
+svg{display:block;max-width:100%;height:auto;margin:16px 0;background:var(--card);border:1px solid var(--line)}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.88em}
+footer{border-top:1px solid var(--line);margin-top:40px;padding-top:14px;color:var(--muted);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="eyebrow">HERDR AGENT TEAM / I1 DRAFT / 2026-11-30</p>
+<h1>团队问题档案与必要持久执行</h1>
+<p class="lead">问题出现时就开始留痕：默认看背景、原因、方案和结果，详细过程留在私有数据库，执行和授权仍走原任务链。</p>
+<p>本页是导览。<a href="2026-11-30-001-feat-team-issue-journal-plan.md">完整 Markdown 方案</a>是权威说明：原 R1—R15、U1—U9 与 TC1—TC43 保留，新增 R16—R22、U10—U12 与 TC44—TC61。</p>
+<p>后续 <a href="2026-11-30-002-feat-task-centric-team-plan.html">T1 任务中心架构</a> 复用 I1 等待和问题档案：同一任务的用户问题与 provider 依赖分别保留；原 U4/TC16 独立修复和复验，不放宽 active_run。</p>
+<div class="note"><strong>只设计，不切换运行。</strong>不改变在途任务合同、角色边界、宿主门禁或自动开关；问题记录不是用户授权，也不能替代验收。原文依据 <a href="2026-11-26-001-feat-herdr-team-continuity-plan.md">持续交付方案 O1.1</a>，本文只做增量。</div>
+</header>
+<nav aria-label="方案导航"><a href="#model">记录什么</a><a href="#flow">生命周期</a><a href="#capture">采集边界</a><a href="#durable">持久执行</a><a href="#units">实施顺序</a><a href="#acceptance">验收与风险</a><a href="#sources">依据</a></nav>
+
+<section id="model">
+<h2>一个问题，一份摘要，一条时间线</h2>
+<p>问题档案服务解释和复盘，任务仍然负责执行与验收。两者用 task、run、delivery 和来源引用相连，不把问题记录伪装成新任务，也不让记录编辑改变业务版本。</p>
+<div class="table-wrap"><table><thead><tr><th>层</th><th>保存什么</th><th>不能推出什么</th></tr></thead><tbody>
+<tr><td>issue 摘要</td><td>背景、原因、简短方案、结果；状态、责任人、关联任务、结果分类</td><td>摘要完整不等于原因已证实</td></tr>
+<tr><td>issue-entry</td><td>分析、尝试、失败/成功、方案修订、复验和更正的分条正文</td><td>有叙述不等于关键证据仍可读</td></tr>
+<tr><td>原任务/run/delivery</td><td>执行、交接、暂停、操作效果与独立验收</td><td>任务完成不能关闭未被其验收覆盖的问题</td></tr>
+<tr><td>私有导出与备份</td><td>摘要、全文、来源、修订关系及待写材料</td><td>公共观测不提供正文；详情经私有入口读取</td></tr>
+</tbody></table></div>
+<div class="grid">
+<div class="card"><h3>事实分开</h3><p>原因是 <code>unknown / hypothesis / confirmed</code>；方案分建议和已采用；结果分已修复、已答复、非问题、重复、延期和取消。取消明确未解决。</p></div>
+<div class="card"><h3>不可变过程</h3><p>条目只插入，更正追加新条目；摘要更新关联依据。一个事务完成来源占位、条目、摘要和事件，避免“已解决但没有解决过程”。</p></div>
+<div class="card"><h3>关闭仍分工</h3><p>产品缺陷要独立 tester 对当前产物同版本验证；普通问答可凭实际答复关闭，但不构成批准、约束或依赖满足。</p></div>
+<div class="card"><h3>只记必要内容</h3><p>批次边界一次补齐问题与关键尝试；正常工具调用不逐条建档。详细解法留在库里，关键附件缺失明确标 <code>evidence_gap</code>。</p></div>
+</div>
+</section>
+
+<section id="flow">
+<h2>先记录，后补齐，再按证据关闭</h2>
+<svg viewBox="0 0 880 360" role="img" aria-labelledby="issue-flow-title issue-flow-desc">
+<title id="issue-flow-title">预期问题记录流</title>
+<desc id="issue-flow-desc">提问或发现后登记开放问题；需要外部条件可等待，条件满足回开放；形成候选进入待验证，证据不足继续调查，验证适用后关闭。关闭后重现可重开。</desc>
+<defs><marker id="issue-flow-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8Z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<rect x="72" y="144" width="168" height="64" rx="6"/>
+<rect x="360" y="144" width="168" height="64" rx="6"/>
+<rect x="648" y="144" width="168" height="64" rx="20"/>
+<rect x="72" y="272" width="168" height="56" rx="6"/>
+</g>
+<g fill="currentColor" text-anchor="middle" font-size="16">
+<text x="156" y="171">开放 / 调查</text><text x="156" y="193">open</text>
+<text x="444" y="171">候选待验证</text><text x="444" y="193">review</text>
+<text x="732" y="171">按证据关闭</text><text x="732" y="193">closed</text>
+<text x="156" y="305">等待 waiting</text>
+</g>
+<g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#issue-flow-arrow)">
+<path d="M240 176H356"/><path d="M528 176H644"/>
+<path d="M124 208V268"/><path d="M200 272V212"/>
+<path d="M444 144V104H156V140"/>
+<path d="M732 144V40H100V140"/>
+</g>
+<g fill="currentColor" text-anchor="middle" font-size="14">
+<text x="298" y="164">形成候选</text><text x="586" y="164">验证适用</text>
+<text x="80" y="244">缺条件</text><text x="255" y="248">条件满足</text>
+<text x="300" y="94">证据不足，继续调查</text>
+<text x="444" y="30">重现：追加新实例，保留原结论</text>
+</g>
+</svg>
+<p class="muted">问答和修复使用各自关闭判据；延期仍等待，取消可结束记录但明确未解决。归档不改变原任务、run、暂停或授权。</p>
+</section>
+
+<section id="capture">
+<h2>不同入口，采集责任也不同</h2>
+<p>安装 hook 不等于已经完整采集。受管 RPC 默认可能没有业务工具，Codex 可能写不了库；这些情况要显式配置外置/代录路径，而不是给会话偷偷扩权。</p>
+<div class="table-wrap"><table><thead><tr><th>入口</th><th>谁记录</th><th>必须保留的边界</th></tr></thead><tbody>
+<tr><td>受管 RPC</td><td>管道所有者保存与 request/receipt 关联的可观察输入与结果；no-tools 由外置协调者代录</td><td>实际提交者与来源可见；重复回执/重启重读不重复；不获得业务工具</td></tr>
+<tr><td>OMP TUI</td><td>原生输入作来源，成员显式提交发现</td><td>先完成持久待写再准入；旧终态不结算新 run</td></tr>
+<tr><td>Codex / 无写权限</td><td>合法 parent 代录原始来源与拒绝/覆盖缺口</td><td>不绕过 sandbox/信任；标记代录，不声称自动捕获成功</td></tr>
+<tr><td>共享 hook</td><td>非本项目事件不写目标库</td><td>三态：未纳管忽略；已纳管有效走原门禁；已纳管但身份失效明确拒绝</td></tr>
+</tbody></table></div>
+<p>用户提问先保存原文与来源；无法判断意图时标记待整理。相似问题不会自动合并；只有责任人能确认重复关系，来源一份不丢。</p>
+</section>
+
+<section id="durable">
+<h2>从 Pi Durable 只取三件事</h2>
+<div class="grid">
+<div class="card"><h3>1 · 归属与停止结算</h3><p>记录谁拥有工作、属于前台/后台/共享，以及取消请求是否已停止。测试任务取消不杀共享服务。取消后保留原 run 的晚到证据和效果核对，但不复活任务。</p></div>
+<div class="card"><h3>2 · 持久等待</h3><p>等待条件、来源、可选绝对 deadline 持久化。结果先到可立即匹配，重复或过期不重复解除；到期只记录一次核对。重启不丢等待，暂停不偷偷继续。</p></div>
+<div class="card"><h3>3 · 恢复版本</h3><p>run 保存可核实的宿主、工具、指令来源和恢复格式版本。旧格式显式迁移，未知格式拒绝写入并保留证据。配置未知就写 unknown，不冒充已恢复。</p></div>
+<div class="card"><h3>默认不增加</h3><p>外部副作用仍先核实效果再决定，不按工具名批量标“可重放”。不接管宿主内部每次模型请求与工具步骤，也不自建第二个执行器。</p></div>
+</div>
+<p class="muted">依据 Pi Durable 的归属、持久等待和恢复兼容语义；只吸收当前所需部分。其 API 仍是实验性，不能当作 OMP/Codex 已有能力。</p>
+</section>
+
+<section id="units">
+<h2>三个增量，先离线可查，再接宿主</h2>
+<article class="unit"><h3>U10 · 一份问题从登记到查询、复盘与备份</h3><small>R16—R19 · TC44—TC49</small><p>同库摘要与不可变条目、独立 revision、来源幂等、四项修订、分页查询/关键词、私有导出与一致备份。可直接在隔离项目完成。</p><p><strong>验收：</strong>真实 CLI 写入→重启读取→导出→恢复；并发不覆盖；研发不能自关产品缺陷。</p></article>
+<p class="muted">U10 首次写入新记录前即保护 schema 并停止旧写入器；U12 再补 run 的恢复配置兼容，不能等到后期才防止旧库被覆盖。</p>
+<article class="unit"><h3>U11 · 把运行发现和用户问题接入同一档案</h3><small>R16/R17/R20 · TC50—TC55</small><p>接结构化失败和成员提问，批次补齐原因/方案/结果；恢复材料只放未决摘要和入口。三宿主按实际能力 guard 或代录。</p><p><strong>验收：</strong>隔离真实宿主分别验证 RPC、TUI 与 Codex 人工路径；来源不能变成授权。</p></article>
+<article class="unit"><h3>U12 · 归属、持久等待与恢复兼容</h3><small>R21/R22 · TC56—TC61</small><p>受管执行才有停止传播和后台结算；等待补齐 deadline 和一次到期；schema 先识别后迁移，未知版本拒绝。</p><p><strong>验收：</strong>取消/晚到/未知效果、结果先到、等待重启、旧库打开和宿主真实轨迹。</p></article>
+</section>
+
+<section id="acceptance">
+<h2>能观察到什么，才知道它成立</h2>
+<div class="table-wrap"><table><thead><tr><th>用户会看到</th><th>成功证据</th></tr></thead><tbody>
+<tr><td>从一个问题看懂来龙去脉</td><td>摘要四项有来源；详情按时间分页；重启后仍可读；附件缺失明确标出</td></tr>
+<tr><td>详细解法没有随会话消失</td><td>私有导出和备份恢复包含全文与来源；不是只剩外部日志链接</td></tr>
+<tr><td>同一个问题没有被记成十份</td><td>重复来源幂等；相似只提示；不同来源都可追溯</td></tr>
+<tr><td>问题关闭有证据</td><td>产品缺陷有独立同版本验收；普通问答只有答复；延期/取消不计修复</td></tr>
+<tr><td>记录不偷偷改变行为</td><td>记录编辑不改 task revision；不新派任务；不授予工具；暂停期间可记证据但不可执行</td></tr>
+<tr><td>失败后知道停在哪里</td><td>取消/停止请求与结算分开；等待结果先到不丢；不兼容恢复被拒绝并保留证据</td></tr>
+</tbody></table></div>
+<div class="note"><strong>主要风险：</strong>采集遗漏（无写权限宿主）、共享 hook 误拦、历史被摘要/重写覆盖、取消后核对断路、旧写入器打开新 schema。处理分别靠外置/代录与覆盖缺口、三态忽略/门禁/拒绝、不可变条目与 CAS、晚到核对通道、先识别后迁移。</div>
+</section>
+
+<section id="sources">
+<h2>依据与状态</h2>
+<ul>
+<li>权威 Markdown：<a href="2026-11-30-001-feat-team-issue-journal-plan.md">2026-11-30-001-feat-team-issue-journal-plan.md</a></li>
+<li>原 O1.1 方案：<a href="2026-11-26-001-feat-herdr-team-continuity-plan.md">持久任务与持续交付</a>；沟通模式：<a href="../knowledge/agent-user-communication.md">成员直达与统一决策</a></li>
+<li>源码核对：<a href="../../task-runtime/store.mjs">TaskStore</a>、<a href="../../task-runtime/cli.mjs">CLI</a>、<a href="../../task-runtime/context.mjs">恢复材料</a>；现有通用记录和幂等可复用，问题档案、时间线、搜索和版本门禁尚未实现</li>
+<li>外部研究：Pi Durable 文章与官方 README，只吸收必要持久语义。完整外部出处见<a href="2026-11-30-001-feat-team-issue-journal-plan.md#sources--references">权威方案的来源列表</a>。</li>
+</ul>
+<p class="muted">本页是预期设计，不是实现或验收证据；新增测试 TC44—TC61 是实施合同。规划采集因 host-project-binding-mismatch 不可用，已停止观测。真实宿主覆盖必须另行现场验证。</p>
+</section>
+<footer>Herdr Agent Team · I1 draft · 权威说明以 Markdown 为准</footer>
+</main>
+</body>
+</html>

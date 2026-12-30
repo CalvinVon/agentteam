@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Herdr Agent Team · 持久任务与持续交付方案</title>
+<style>
+:root{color-scheme:light dark;--fg:#2d3142;--muted:#616575;--border:#c6c8ce;--surface:#f5f5f5;--accent:#bf4520;--success:#2b6754;--warning:#895d1c;--error:#a13333}*{box-sizing:border-box}body{margin:0;color:var(--fg);background:var(--surface);font:16px/1.75 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}main{max-width:1040px;margin:auto;padding:40px 24px 64px}h1{font-size:clamp(28px,4vw,42px);line-height:1.25;margin:12px 0 20px}h2{font-size:24px;margin:40px 0 12px}h3{font-size:18px;margin:0 0 8px}p{margin:8px 0 16px}a{color:var(--accent);text-underline-offset:3px}a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}.eyebrow{font-size:13px;letter-spacing:.08em;color:var(--muted)}.lead{font-size:20px;max-width:850px}.note{border-left:3px solid var(--accent);padding:8px 16px;margin:24px 0}.muted,small{color:var(--muted)}nav{display:flex;gap:8px 22px;flex-wrap:wrap;border-block:1px solid var(--border);padding:12px 0;margin:24px 0}.table-wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:15px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--border);padding:12px 10px}th{font-weight:650}ul,ol{padding-left:24px}li{margin:6px 0}code{font:14px/1.6 ui-monospace,SFMono-Regular,monospace;overflow-wrap:anywhere}.units{display:grid;grid-template-columns:1fr 1fr;gap:16px}.unit{border:1px solid var(--border);border-radius:6px;padding:20px}.unit p{margin:8px 0}.unit small{display:block}figure{margin:24px 0}svg{display:block;width:100%;height:auto;color:var(--fg);font-family:system-ui,-apple-system,"PingFang SC",sans-serif}figcaption{font-size:14px;color:var(--muted);margin-top:10px}.flow-frame{overflow-x:auto}.flow-frame svg{min-width:680px}footer{margin-top:40px;padding-top:20px;border-top:1px solid var(--border);color:var(--muted);font-size:14px}details{border-bottom:1px solid var(--border);padding:14px 0}summary{font-weight:650;cursor:pointer}@media(max-width:680px){main{padding:24px 16px 40px}.units{grid-template-columns:1fr}h2{margin-top:32px}}@media(prefers-color-scheme:dark){:root{--fg:#e2e4ec;--muted:#a9adba;--border:#505563;--surface:#1c1f28;--accent:#f39472;--success:#8dccb6;--warning:#e1b470;--error:#f19797}}@media print{body{background:none}main{max-width:none;padding:0}.unit,figure{break-inside:avoid}nav{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<p class="eyebrow">HERDR AGENT TEAM / O1.2 DRAFT / 2026-12-01</p>
+<h1>任务不丢，交付持续推进</h1>
+<p class="lead">共享 TODO 保存目标，恢复上下文保留最新约束，事件交接推动下游，有限接续接住无理由停摆。</p>
+<p>本页是方案导览。<a href="2026-11-26-001-feat-herdr-team-continuity-plan.md">完整 Markdown 方案</a>是权威说明：原 R1—R10、A1—A8、TC1—TC27 保留，O1.1 另增 R11—R15、U7—U9 与 TC28—TC43。</p>
+<div class="note"><strong>首批验证单宿主上的真实交付。</strong>研发重启后恢复原任务，PM 仍能领取无关交接，独立 QA 对最终产物版本复验。并行调度、问题档案、第二宿主与任务页面分别凭本批证据启用。<a href="2026-11-26-001-feat-herdr-team-continuity-plan.md#分批启用与首批现场验收">查看成员重绑、行动回执与现场判据</a> · <a href="../../.context/continuity-qa/TC1-TC73-BATCH-CHECKLIST.md">查看各用例适用批次</a></div>
+</header>
+<nav aria-label="方案导航"><a href="#invariant">目标与边界</a><a href="#design">设计取舍</a><a href="#flow">接续分支</a><a href="#units">实施顺序</a><a href="#acceptance">验收</a><a href="#risks">风险与未知</a><a href="#migration">迁移回退</a><a href="#sources">依据</a></nav>
+<p><a href="#orchestration">查看 O1：任务编排增量、源码缺口与在途兼容</a></p>
+<p>2026-11-30 增量：<a href="2026-11-30-001-feat-team-issue-journal-plan.html">I1 问题档案与必要持久执行导览</a> · <a href="2026-11-30-001-feat-team-issue-journal-plan.md">I1 权威方案</a>。新增 R16—R22、U10—U12、TC44—TC61，保留本页 O1.1 与在途验收。</p>
+<p>2026-11-30 T1：<a href="2026-11-30-002-feat-task-centric-team-plan.html">任务中心架构线框与离线导览</a> · <a href="2026-11-30-002-feat-task-centric-team-plan.md">T1 权威方案</a>。新增 R23—R27、U13—U15、TC62—TC73；保留原计划与 I1 的编号、在途限制，TC16 仍须独立修复和复验。</p>
+<section id="invariant">
+<h2>每个未完成任务，都有可落实的下一步</h2>
+<p>任务必须有人执行、有已登记且有人负责的下一动作，或有具体理由和恢复条件的等待/暂停。成员全部空闲、模型结束回复、Herdr 显示 done，都不能关闭任务。</p>
+<div class="table-wrap"><table><thead><tr><th>状态层</th><th>表达什么</th><th>不能推出什么</th></tr></thead><tbody>
+<tr><td>业务任务</td><td>ready / active / waiting / needs_coordination / review / done / cancelled；暂停单独覆盖调度</td><td>自检完成不能代替测试验收</td></tr>
+<tr><td>执行回合</td><td>running / waiting / completed / interrupted / user_stopped / failed / unknown</td><td>completed、Core done 不代表目标达成</td></tr>
+<tr><td>交接</td><td>queued → dispatching → host_accepted → claimed → fulfilled，异常单列</td><td>输入被接受不代表已承接或已完成</td></tr>
+</tbody></table></div>
+<p>PM 管进度与无人承接的依赖；技术专家管方案；研发实现与修复；测试独立掌握测试域与验收。成员直接交接，只发送状态、证据、下一动作，不增设逐级汇报。</p>
+<p class="muted">本期不接入 CompoundPowers，不实现通用 memory 或跨机器调度。当前任务的恢复上下文在范围内；Observatory 继续只读。</p>
+</section>
+<section id="design">
+<h2>用一个事务保存事实与待交接动作</h2>
+<div class="table-wrap"><table><thead><tr><th>决定</th><th>选择及理由</th></tr></thead><tbody>
+<tr><td>单一任务权威</td><td>独立 SQLite；任务、依赖、事件、outbox 同事务。Markdown 仅作投影。Core 已有单文档 CAS，但未承诺跨文档事务且单文档≤1 MiB。</td></tr>
+<tr><td>确定性运行时</td><td>已知事件用规则处理；领域判断归责任成员。日常采集、去重、恢复材料组装不调用模型。</td></tr>
+<tr><td>有限接续</td><td>同一停点最多一次自动接续，预算跨重启保留；仍无进展则一次协调，落实 owner 与具体动作。</td></tr>
+<tr><td>可靠交接</td><td>本地意图去重，接收侧实际 claim 自动留机器收据。发送未知不盲重发；不承诺任意外部副作用恰好一次。</td></tr>
+<tr><td>任务恢复</td><td>原要求、最新用户修正、未完目标、证据、最后操作与下一动作。旧材料失效时重建，关键约束不能裁剪。</td></tr>
+<tr><td>只读观测</td><td>通过脱敏事件展示任务与等待；观测服务停机不阻塞执行，不保存或展示私有推理。</td></tr>
+</tbody></table></div>
+<p>共享关联字段：<code>task_id · revision · control_epoch · run_id · delivery_id</code>。终端绑定还需 Core、机器、address、created_ms 与明确会话；不能按标题或 cwd 自动认领。</p>
+</section>
+<section id="flow">
+<h2>回合结束后，如何决定是否接续</h2>
+<p>此图仅解释接续子流程：前提是已确认正常结束、任务未完成、没有应先交验的产物，且没有仍在运行的 owner 或在途交接。终态直接收束；已有产物先交下游；未知停因先核对。</p>
+<figure>
+<div class="flow-frame">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 760" role="img" aria-labelledby="continuation-title continuation-desc">
+<title id="continuation-title">已确认自然结束后的有界接续</title>
+<desc id="continuation-desc">核对当前任务后，身份、授权或暂停门禁未通过则保留并核对。门禁通过但仍有外部依赖则等待具体条件。没有依赖时，同一停点未续过则接续一次，已续过则交责任人协调。重复事件与重启不重置预算。</desc>
+<defs><marker id="continuation-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.5" marker-end="url(#continuation-arrow)">
+<path d="M320 88 V124"/>
+<path d="M440 196 H584"/>
+<path d="M320 268 V320"/>
+<path d="M440 380 H584"/>
+<path d="M320 440 V496"/>
+<path d="M440 556 H584"/>
+<path d="M320 616 V672"/>
+</g>
+<g fill="none" stroke="currentColor" stroke-width="1.5">
+<rect x="180" y="24" width="280" height="64" rx="20"/>
+<polygon points="320,124 440,196 320,268 200,196"/>
+<rect x="584" y="164" width="264" height="64" rx="6"/>
+<polygon points="320,320 440,380 320,440 200,380"/>
+<rect x="584" y="348" width="264" height="64" rx="6"/>
+<polygon points="320,496 440,556 320,616 200,556"/>
+<rect x="584" y="524" width="264" height="64" rx="6"/>
+<rect x="180" y="672" width="280" height="64" rx="6" stroke="var(--accent)"/>
+</g>
+<g fill="currentColor" text-anchor="middle" font-size="16">
+<text x="320" y="63">读取最新任务与约束</text>
+<text x="320" y="191">身份、授权、暂停</text><text x="320" y="215">门禁通过？</text>
+<text x="716" y="191">保留待办，落实核对人</text><text x="716" y="214" font-size="14">不自动发送</text>
+<text x="320" y="386">仍有外部依赖？</text>
+<text x="716" y="375">等待具体条件与提供者</text><text x="716" y="398" font-size="14">条件解除后重新检查</text>
+<text x="320" y="551">同一停点</text><text x="320" y="575">已经接续过？</text>
+<text x="716" y="551">一次协调，落实下一动作</text><text x="716" y="574" font-size="14">不无限重复“继续”</text>
+<text x="320" y="700">给原 owner 一次具体接续</text><text x="320" y="723" font-size="14">剩余目标 + 证据 + 下一动作</text>
+<text x="504" y="184" font-size="14">否</text><text x="340" y="298" font-size="14">是</text>
+<text x="504" y="368" font-size="14">是</text><text x="340" y="472" font-size="14">否</text>
+<text x="504" y="544" font-size="14">是</text><text x="340" y="648" font-size="14">否</text>
+</g>
+</svg>
+</div>
+<figcaption>仅画接续分支，完整任务生命周期与交接异常见 Markdown。预算绑定任务停点；重复日志、状态抖动、时间流逝不算进展。</figcaption>
+</figure>
+<p class="note">自动接续需要可靠停止语义、完整有效约束、已验证的宿主执行前门禁。缺任何一项，只产生具名核对动作。Prompt 中要求“先检查”不构成强制门禁。</p>
+</section>
+<section id="units">
+<h2>六个实施单元，先跑通一项真实任务</h2>
+<p>顺序为 U1 → U2 → U3 → U4 → U5 → U6。首波只有 U1 可独立开始，共享契约密集，因此不启用 DAG 并行实施。</p>
+<div class="units">
+<article class="unit" data-unit="U1" data-dep="none"><h3>U1 · 持久任务纵切</h3><small>依赖：无 · R1 / R5 / R6</small><p>创建、领取、交付、验收与重启读取。SQLite 事务、版本冲突、角色流转与 Markdown 投影。</p><p><strong>验收：</strong>数据不丢，旧版本不覆盖修正，研发不能自行关闭验收。</p></article>
+<article class="unit" data-unit="U2" data-dep="U1"><h3>U2 · 直接交接与 outbox</h3><small>依赖：U1 · R3 / R7 / R9</small><p>结果与意图同事务，单 dispatcher、宿主条件发送、接收侧 claim。</p><p><strong>验收：</strong>重启不丢交接，响应丢失不重发，blocked 不强塞输入。</p></article>
+<article class="unit" data-unit="U3" data-dep="U2"><h3>U3 · 恢复上下文与宿主接入</h3><small>依赖：U2 · R2 / R5 / R9</small><p>恢复最新限制、最后操作和下一动作；分别核验 OMP/Codex 的停止、恢复与执行前门禁。</p><p><strong>验收：</strong>“测试后置”等修正不丢，未知副作用先核对，暂停任务不被 restore 复活。</p></article>
+<article class="unit" data-unit="U4" data-dep="U3"><h3>U4 · 有界接续</h3><small>依赖：U3 · R4 / R5 / R7</small><p>持久停点预算，区分正常结束、等待、暂停与未知；必要时一次协调。</p><p><strong>验收：</strong>提前结束可接住，同一停点只续一次，事件重放不重置预算。</p></article>
+<article class="unit" data-unit="U5" data-dep="U4"><h3>U5 · 任务事实观测</h3><small>依赖：U4 · R8</small><p>成员卡与证据抽屉分别展示任务、执行、交接、下一动作和等待来源。</p><p><strong>验收：</strong>浏览器验证真实页面、窄屏、键盘、断线恢复；unknown 不冒充完成。</p></article>
+<article class="unit" data-unit="U6" data-dep="U5"><h3>U6 · 迁移与团队验收</h3><small>依赖：U5 · R1—R10</small><p>导入既有未完事项、单入口切换、文档更新、停止导出与真实团队闭环。</p><p><strong>验收：</strong>原目标逐项覆盖，旧台账不再双写，独立测试确认实际承接与版本证据。</p></article>
+</div>
+</section>
+<section id="orchestration">
+<h2>O1：由任务条件驱动，不按固定角色转发</h2>
+<p>模型负责拆解和必要重规划；确定性运行时处理依赖、资源与投递。角色保留权限和独立验收，不要求常驻模型 PM 或四角色固定流水线。</p>
+<p><strong>默认由 orchestrator 接受目标、编排并收敛结果，授权专家仍可直达用户。</strong>统一的是决策事实，不是全部对话；测试异议独立保留，不新增 PM 审批。取舍与官方来源见<a href="../knowledge/agent-user-communication.md">沟通模式知识条目</a>。</p>
+<p>跨任务答复保留真实用户来源、作者、材料版本、范围与条件。成员提交事实，合法控制责任人在自身绑定会话核验并通过原入口登记；不冒充 parent。登记未完成时阻止关联动作，其他授权工作继续；在途未知效果不能声称已撤回。</p>
+<p>“需要你”可统一展示，但保留原作者和直达会话，去重问题而不强制串行。DAG 区分 delivered 与 accepted：调查交付可以发现缺陷，产品通过仍需独立验收。</p>
+<div class="table-wrap"><table><thead><tr><th>已存在，可复用</th><th>后续补齐</th></tr></thead><tbody>
+<tr><td>SQLite task/run/delivery/revision/epoch、事务 outbox</td><td>固定输入/输出/验收/能力/资源的合同快照；run_id 作为执行尝试，不另建 Dispatch 数据库</td></tr>
+<tr><td>wait/satisfy、版本交付、独立 review</td><td>类型化任务图、环检查、精确产物与阶段匹配；不执行条件文本</td></tr>
+<tr><td>单 dispatcher、Core 与数据库事件、执行前门禁</td><td>稳定 ready-set、成员与路径资源预留、发送和 claim 二次核对</td></tr>
+<tr><td>停点预算、needs_coordination、reconciliation</td><td>去重异常通知与实际消费；主控模型回合结束，不退出 parent 进程</td></tr>
+</tbody></table></div>
+<p>依赖未满足只阻塞对应分支。路径相交且存在写入时串行；未声明资源按整仓独占。unknown、在途工具和无法确认的进程不按超时释放资源。声明范围不是 OS 强制沙箱。</p>
+<div class="units">
+<article class="unit" data-unit="U7" data-dep="U6"><h3>U7 · 任务图与合同</h3><small>后续实施 · R11/R12 · TC28—TC31</small><p>产物薄纵切、环拒绝、固定版本、旧尝试结果隔离。先依赖原 U6 闭合。</p><p><strong>验证：</strong>事务/CLI；独立 accepted 阶段才解锁对应依赖。</p></article>
+<article class="unit" data-unit="U8" data-dep="U7"><h3>U8 · 有约束的 ready 调度</h3><small>后续实施 · R11/R12 · TC32—TC35</small><p>能力与资源满足才预留和派发；无冲突分支推进，成员占用和未知范围保持等待。</p><p><strong>验证：</strong>并发冲突与真实隔离 worker；OMP/Codex 不互相继承资格。</p></article>
+<article class="unit" data-unit="U9" data-dep="U8"><h3>U9 · 休眠与决策承接</h3><small>后续实施 · R13—R15 · TC36—TC43</small><p>正常事件由代码推进，必要判断才唤醒模型；专家直达答复可靠进入有效约束，保留暂停与 unknown 边界。</p><p><strong>验证：</strong>真实唤醒、用户来源、合法控制登记、跨任务守约，以及旧合同迁移回退。</p></article>
+</div>
+<h3>兼容在途工作</h3>
+<p>当前 B15 资格验证、parent 公开恢复修复、Codex live 人工路径和 TC26 继续按原判据完成。U5 已有独立通过；O1 不重置旧结论。新增 U7→U8→U9 顺序实施；产品任务 DAG 不等于把当前开发改为 DAG 模式。</p>
+<p>旧 run 固定旧合同；未开始合同变更显式替代交接。晚到旧结果只留历史，不关闭新合同。迁移前一致备份，缺字段的旧任务不自动取得资格；回退保留全部 unknown、资源预留和来源。</p>
+<p><strong>后续决定：</strong>是否启动 O1 增量实施。本次只改方案和导览。跨机、定时 Bot、自动清场、固定三次熔断均未纳入；不增加常驻模型 PM。</p>
+</section>
+<section id="acceptance">
+<h2>验收观察结果，不数汇报条数</h2>
+<ul>
+<li>重启后能读到同一任务、最新用户限制、未验收目标与正确材料版本。</li>
+<li>研发提前结束后，符合门禁时接续一次；再无进展形成一次有责任人的协调动作。</li>
+<li>修复交给测试、复验失败回研发、修复后再次复验；最终关闭者与构建证据正确。</li>
+<li>暂停期间晚到结果可以保存，但不新派发；草稿等待时暂停也须阻止新的业务操作。</li>
+<li>发送已进入宿主而响应丢失时保持 unknown；没有证据不能重发或重做副作用。</li>
+<li>OMP、Codex 分别做原生恢复/停止验证；不能由 Pi 或另一个宿主推导通过。</li>
+<li>Observatory 断线不影响执行；页面区分 task done、run completed、delivery accepted。</li>
+</ul>
+<p class="muted">原 TC1—TC27 与新增 TC28—TC43 分开记录。原实现仍有未完成验收，O1.1 尚未实施；源码、静态图和文档检查均不是产品通过凭证。</p>
+</section>
+<section id="risks">
+<h2>三个必须实测的宿主边界</h2>
+<details open><summary>结束回合，不等于允许自动继续</summary><p>Core 的 turn 在离开 working 时增加，Status 没有回合停止原因。OMP 的 hook/restore、Codex 的 resume/queue 入口存在，不证明事件顺序或当前交互会话兼容。缺可靠事件或门禁时保留核对模式，不自动发送。</p></details>
+<details open><summary>暂停不能保证撤回已在途输入</summary><p>terminal.send 可能等待用户草稿，没有所见 schema 中的任务幂等键或发送撤回接口。暂停后冻结新派发，在途单列；接收侧执行前门禁须检查新 epoch。不能声称“暂停后零输入”或 exactly-once。</p></details>
+<details open><summary>done 投递须绑定实测版本</summary><p>当前实现已有 done_send 能力登记与发送前二次核验；是否可用仍取决于对应 Core、adapter hash、工具范围和真实验收。不能把 idle/done 当业务完成或去掉门禁。</p></details>
+<p>角色检查属于协作入口校验，不是同 OS 用户之间的安全沙箱。关键用户约束不会因摘要长度被裁剪，缺失来源必须显示未知。</p>
+</section>
+<section id="migration">
+<h2>迁移保留目标，回退保留所有待办</h2>
+<ol><li><strong>固定来源：</strong>选定原台账版本、未完目标、限制、责任人与证据；切换窗口停止新派发并补最后增量。</li><li><strong>离线对账：</strong>稳定 ID、幂等导入；冲突与无 owner 项先落实，不靠全文聊天猜状态。</li><li><strong>只记录验证：</strong>观察拟接续动作是否正确，暂不发送；这是迁移阶段，不是最终自动接续交付。</li><li><strong>小团队启用：</strong>逐宿主证明能力后启用，旧台账转只读投影，移除手动双写。</li><li><strong>真实闭环：</strong>完成交付、失败、恢复与暂停场景后，由独立测试确认范围。</li></ol>
+<p><strong>回退：</strong>冻结新派发，保留 dispatching/unknown/claimed，导出带 revision 的完整任务与约束，再停止本次 runner。保留成员、Core 和服务；重新启用前合并停用期增量并对账。</p>
+<p>效果基线在只记录阶段取得：完成耗时、无人推进时段、交付到承接时延、重复无进展接续、任务/约束丢失及可归因用量。没有样本，不报节省百分比。</p>
+</section>
+<section id="sources">
+<h2>依据与检查范围</h2>
+<ul><li><a href="../../scripts/team_registry.py">成员注册表</a>保存身份；<a href="../../scripts/relay_watch.mjs">relay</a>只提供提醒。</li><li><a href="../../observatory/store.mjs">观测 store</a>提供事务参考；脱敏日志不能恢复完整用户要求。</li><li><a href="../../references/collaboration.md">协作契约</a>保留角色边界、必要交接、关闭权与用户暂停。</li><li><a href="2026-11-26-001-feat-herdr-team-continuity-plan.md#external-references">pi-optchat 刷新、执行恢复与报告投递的源码链接</a>保留在完整方案中，仅作设计参照，不是本机能力证明。</li></ul>
+<p>O1 参考<a href="2026-11-26-001-feat-herdr-team-continuity-plan.md#o1-来源与已核对缺口">方案中的 Orca 第三节来源与缺口对照</a>，对照本仓 <a href="../../task-runtime/store.mjs">store</a>、<a href="../../task-runtime/runner.mjs">runner</a> 与 <a href="../../task-runtime/context.mjs">context</a>。外部介绍不证明 Herdr 能力，文中性能数字和跨机方案未采纳。</p>
+<p>原架构审查保留；O1 在不新增 agent、不接入 CompoundPowers 的边界内由主线程核对来源、合同、宿主变体与在途兼容，未新增独立模型审查或遥测凭证。实际状态以权威任务库及版本化 QA 报告为准。</p>
+</section>
+<footer>静态离线导览 · 无外部字体、脚本或运行时绘图库 · 图中条件是拟实现契约。完整字段、状态转移与验证命令以 <a href="2026-11-26-001-feat-herdr-team-continuity-plan.md">Markdown 方案</a>为准。</footer>
+</main>
+</body>
+</html>

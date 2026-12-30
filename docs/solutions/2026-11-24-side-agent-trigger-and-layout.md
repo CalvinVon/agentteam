@@ -21,11 +21,11 @@ tags: ["herdr", "layout", "trigger", "coordination"]
 
 ## Guidance
 
-- **触发等价**：把“在侧边打开 / 创建 / 派遣 / 复用 agent 或会话”视为“在当前 tab 创建一个可见的 Herdr Core 子 agent”。即使没提 Herdr、即使任务很简单，也照此处理。
+- **触发等价**：把“在侧边打开 / 创建 / 派遣 / 复用 agent 或会话”视为“在发起对话的 `HC_TERMINAL_ID` 对应 terminal 所属 Tab 创建一个可见的 Herdr Core 子 agent”。即使没提 Herdr、即使任务很简单，也照此处理。
 - **默认复用优于新建**：没有明确要求新建时，先看是否已有职责匹配、状态空闲的直接子成员。
 - **协调者留左半**：父 agent 占左侧约一半，子 agent 在右侧竖向堆叠；第一个子 agent 从父窗格向右切，后续在子区域向下切，不要反复切父窗格。
-- **不擅自新建 tab 或 space**：布局变化严格限于当前 tab；需要新 tab 必须先问用户。
-- **焦点回协调者**：摆放完成后把焦点还原到父 agent，方便人继续对话；不能确认安全时保持原状并报告。
+- **不擅自新建 tab 或 space**：布局变化严格限于发起 terminal 所属 Tab；需要新 Tab 须有用户授权，不能按用户前台窗口或 cwd 猜目标。
+- **保持用户焦点**：用显式目标与 `focus: false` 后台摆放；不先聚焦目标、不事后恢复父 agent 或请求前的焦点。只有用户明确要求切换时才激活；接口不支持时保留后台运行并报告展示限制。
 - **内部 subagent 不假装可见**：没有 Core 地址的内部 subagent 无法用 `terminal.keep` 显示，必须如实说明限制。
 - **可见性要核验**：用 `herdr-app ls` 确认子 agent 的窗格确实落在预期 tab，而不是只凭操作成功回复。
 
@@ -46,9 +46,9 @@ tags: ["herdr", "layout", "trigger", "coordination"]
 - 坏：为每个子 agent 都从父窗格向右切，父窗格被压成一条。
 - 好：第一个向右切，后续在右侧区域向下切，父窗格保持约半屏。
 - 坏：为了“看得清楚”新建一个 tab 放子 agent。
-- 好：留在当前 tab；确实需要新 tab 时先征求用户同意。
+- 好：放在发起 terminal 所属 Tab，用户继续使用原来选中的窗口；确实需要新 Tab 时先征求用户同意。
 
 ## Related
 
-- `references/dispatch.md`：同 tab 布局与焦点恢复
+- `references/dispatch.md`：按发起 terminal 定位与后台布局
 - `SKILL.md`「进入与上下文」

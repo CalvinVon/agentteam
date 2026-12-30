@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Herdr Agent Team · 整体技术架构</title>
+<style>
+:root{--fg:#273044;--muted:#606b7c;--border:#b6bfca;--surface:#f8f9fb;--accent:#b64425;--success:#286852;--warning:#875b18;--error:#a13232;color-scheme:light dark}*{box-sizing:border-box}body{margin:0;background:var(--surface);color:var(--fg);font:16px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif}main{max-width:1064px;padding:32px;margin:auto}h1{font-size:30px;line-height:1.3;margin:8px 0 12px}p{margin:8px 0 16px}.eyebrow,figcaption,footer{color:var(--muted);font-size:14px}a{color:var(--accent)}figure{margin:24px 0}.canvas{overflow-x:auto}svg{display:block;width:100%;min-width:800px;height:auto;color:var(--fg)}.node{fill:var(--surface);stroke:var(--border);stroke-width:1.5}.focus{stroke:var(--accent);stroke-width:2}.edge{fill:none;stroke:currentColor;stroke-width:1.5}.return{stroke-dasharray:5 4;stroke-width:1.3}.label{font-size:14px;fill:var(--muted)}.title{font-size:18px;fill:var(--fg);font-weight:650}.body{font-size:15px;fill:var(--muted)}.note{border-left:3px solid var(--accent);padding:4px 16px}footer{border-top:1px solid var(--border);padding-top:16px;margin-top:24px}code{font:14px ui-monospace,monospace}@media(prefers-color-scheme:dark){:root{--fg:#e2e7ef;--muted:#a9b4c4;--border:#556174;--surface:#1c2430;--accent:#ee977b;--success:#80c7ad;--warning:#e0b879;--error:#ed9999}}@media(max-width:700px){main{padding:20px 16px}h1{font-size:25px}}
+</style>
+</head>
+<body><main>
+<header><p class="eyebrow">HERDR AGENT TEAM · 技术架构 · PROPOSED</p><h1>持久任务驱动交付，宿主承载执行</h1><p>任务运行时与只读观测分开；业务任务、执行回合、交接各自有状态。图中 task-runtime 为拟新增能力，Herdr 与 Observatory 为既有能力及计划扩展。</p></header>
+<figure><div class="canvas">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1024" role="img" aria-labelledby="arch-title arch-desc">
+<title id="arch-title">Herdr Agent Team 整体技术架构设计</title>
+<desc id="arch-desc">用户目标、修正和成员交付进入任务命令与共享 store，经事务写入独立 SQLite。运行时从任务库获取事件和 outbox，使用恢复上下文及已核验成员身份，经宿主适配器派发并接收真实事件。OMP 或 Codex 中的项目经理、技术专家、研发和测试领取任务并交付证据。任务库导出脱敏事件到只读 Observatory，观测没有反向控制通道。自动接续要求可靠停止识别和执行前暂停门禁。</desc>
+<defs><marker id="arch-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="currentColor"/></marker></defs>
+<rect x="32" y="48" width="680" height="744" rx="8" fill="none" stroke="var(--border)" stroke-dasharray="6 5"/>
+<text x="48" y="76" class="label">拟新增 task-runtime · 本机单项目 · 确定性规则，不逐轮调用监督模型</text>
+<g class="edge" marker-end="url(#arch-arrow)">
+<path d="M504 208 V256"/>
+<path d="M504 384 V448"/>
+<path d="M344 320 H176 Q168 320 168 328 V448"/>
+<path d="M288 504 H344"/>
+<path d="M664 320 H744"/>
+<path d="M400 560 V640"/>
+<path d="M288 696 H344"/>
+<path d="M400 752 V832"/>
+</g>
+<g class="edge return" marker-end="url(#arch-arrow)">
+<path d="M624 448 V384"/>
+<path d="M608 640 V560"/>
+<path d="M608 832 V752"/>
+<path d="M344 888 H24 Q16 888 16 880 V160 Q16 152 24 152 H344"/>
+</g>
+<g class="label" text-anchor="middle">
+<text x="552" y="238">原子提交</text>
+<text x="452" y="420">事件 / 待交接</text>
+<text x="650" y="420">写回</text>
+<text x="224" y="354">派生当前任务上下文</text>
+<text x="704" y="304">脱敏事件</text>
+<text x="442" y="604">安全派发</text>
+<text x="642" y="604">结束 / 恢复</text>
+<text x="434" y="814">通知 / 接续</text>
+<text x="636" y="814">原生事件</text>
+</g>
+<text x="48" y="196" class="label">claim / 结果 / 验收证据</text>
+<g>
+<rect class="node" x="344" y="96" width="320" height="112" rx="6"/>
+<text x="504" y="126" class="title" text-anchor="middle">任务入口 + 共享 store</text>
+<text x="504" y="154" class="body" text-anchor="middle">用户目标、修正、暂停与成员交付</text>
+<text x="504" y="180" class="body" text-anchor="middle">校验角色 / revision / control_epoch</text>
+<rect class="node focus" x="344" y="256" width="320" height="128" rx="6"/>
+<text x="504" y="288" class="title" text-anchor="middle">独立 SQLite · 唯一任务权威</text>
+<text x="504" y="316" class="body" text-anchor="middle">Task / Run / Dependency</text>
+<text x="504" y="340" class="body" text-anchor="middle">Event / Delivery / Outbox</text>
+<text x="504" y="364" class="body" text-anchor="middle">有效约束、版本证据、接续预算</text>
+<rect class="node" x="48" y="448" width="240" height="112" rx="6"/>
+<text x="168" y="478" class="title" text-anchor="middle">恢复上下文 · context</text>
+<text x="168" y="506" class="body" text-anchor="middle">目标 + 最新限制 + 未完动作</text>
+<text x="168" y="532" class="body" text-anchor="middle">证据引用 / 最后操作 / 版本</text>
+<rect class="node focus" x="344" y="448" width="320" height="112" rx="6"/>
+<text x="504" y="478" class="title" text-anchor="middle">事件运行时 · runner</text>
+<text x="504" y="506" class="body" text-anchor="middle">依赖解除 / Outbox / 一次有界接续</text>
+<text x="504" y="532" class="body" text-anchor="middle">经共享 store 事务写回 · 单 dispatcher</text>
+<rect class="node" x="48" y="640" width="240" height="112" rx="6"/>
+<text x="168" y="670" class="title" text-anchor="middle">成员身份来源 · 既有</text>
+<text x="168" y="698" class="body" text-anchor="middle">team_registry + 实时 Core 核验</text>
+<text x="168" y="724" class="body" text-anchor="middle">创建身份 / parent / session</text>
+<rect class="node" x="344" y="640" width="320" height="112" rx="6"/>
+<text x="504" y="670" class="title" text-anchor="middle">宿主适配 · hosts</text>
+<text x="504" y="698" class="body" text-anchor="middle">能力与身份核验 / 条件发送 / 恢复</text>
+<text x="504" y="724" class="body" text-anchor="middle">原生停止识别 / 执行前暂停门禁</text>
+<rect class="node" x="344" y="832" width="320" height="144" rx="6"/>
+<text x="504" y="862" class="title" text-anchor="middle">执行现场 · 既有 Core / App</text>
+<text x="504" y="890" class="body" text-anchor="middle">OMP / Codex · 实际会话与工具权限</text>
+<text x="504" y="918" class="body" text-anchor="middle">PM ｜ 技术专家 ｜ 研发 ｜ 测试</text>
+<text x="504" y="946" class="body" text-anchor="middle">同行直交 · 各角色可直接联系用户</text>
+<rect class="node" x="744" y="256" width="224" height="176" rx="6"/>
+<text x="856" y="288" class="title" text-anchor="middle">Observatory · 只读</text>
+<text x="856" y="318" class="body" text-anchor="middle">collector / normalize</text>
+<text x="856" y="344" class="body" text-anchor="middle">独立观测 SQLite</text>
+<text x="856" y="370" class="body" text-anchor="middle">GET / SSE → 团队 Web</text>
+<text x="856" y="404" class="body" text-anchor="middle">无反向派发或状态写入</text>
+</g>
+<text x="744" y="484" class="title">观测不阻塞执行</text>
+<text x="744" y="516" class="body">显示目标、执行人、等待、</text>
+<text x="744" y="542" class="body">下一动作、来源与成本。</text>
+<text x="744" y="574" class="body">断线后按持久游标补取，</text>
+<text x="744" y="600" class="body">不从日志猜业务完成。</text>
+<text x="48" y="1008" class="label">实线：事实读取、派发或数据投影　虚线箭头：结果、事件与状态写回　虚线框：责任范围，非强制沙箱</text>
+</svg>
+</div><figcaption>整体图保留 8 个组件和 12 条连接；角色合并展示为执行现场，不表示固定四人或经 PM 转发。数据库“写回”均经共享 store；图中省略了重复的函数调用线。</figcaption></figure>
+<p class="note"><strong>启用边界：</strong>只有已验证正常停止识别、完整用户约束与执行前门禁的宿主才能自动接续。未知停因或投递结果须核对；用户暂停冻结新派发，已在途输入不承诺可原子撤回。</p>
+<p><strong>恢复与交接：</strong>恢复包从当前任务版本派生，不是第二套 memory；状态、事件与 outbox 同事务。接收者实际 claim 留机器收据，发送成功不等于任务完成。</p>
+<footer>来源：<a href="../plans/2026-11-26-001-feat-herdr-team-continuity-plan.md">持久任务与持续交付方案</a>（Architecture / U1—U6，待实施）。本图不证明宿主接续已实现或通过验收。既有直接通信、原始日志采集、服务展示和具体工具调用未逐条展开。</footer>
+</main></body></html>

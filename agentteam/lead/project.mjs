@@ -88,7 +88,40 @@ function interruptedExpansion(ctx) {
   if (privatePath(result) && JSON.parse(readFileSync(result, 'utf8')).ok === false) return request;
 }
 
-async function snapshot(ctx, resuming = false) {
+function memberName({ role, line = 1 }) {
+  if (role === 'pm') return '技术总监兼 PM';
+  if (role === 'designer') return '共享设计师';
+  if (role !== 'developer' && role !== 'tester') return role;
+  return `${'ABCDE'[line - 1]} 线 · ${role === 'developer' ? '研发' : '独立 QA'}`;
+}
+
+// Only label an existing, dedicated tab. A missing desktop must not fail an admitted team.
+function syncTabNames(targets) {
+  if (!targets.length) return;
+  const app = (...args) => JSON.parse(execFileSync('herdr-app', args, {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 3000,
+  }));
+  let spaces;
+  try { spaces = app('ls').spaces; }
+  catch { return; }
+  for (const { member, space, row } of targets) {
+    const tabs = spaces?.find(s => s.id === space)?.tabs ?? [];
+    const matches = tabs.filter(tab => tab.terminals.some(t => t.terminal === member.address));
+    if (matches.length !== 1) continue;
+    const [tab] = matches;
+    if (!tab.id || tab.terminals.length !== 1 || tab.terminals[0].app !== member.harness) continue;
+    const name = `${memberName(member)} · ${member.harness.toUpperCase()}`;
+    if (tab.name === name) row.sidebar = 'named';
+    else if (tab.name && tab.name !== String(tabs.indexOf(tab) + 1)) row.sidebar = 'custom';
+    else {
+      try {
+        if (app('do', 'tab.rename', '--id', tab.id, '--name', name).ok) row.sidebar = 'named';
+      } catch { /* Keep the original tab and let --sync-names retry presentation only. */ }
+    }
+  }
+}
+
+async function snapshot(ctx, { resuming = false, directory = false, syncNames = false } = {}) {
   if (!privatePath(ctx.state, true)) return { state: 'uninitialized' };
   const initialized = privatePath(ctx.db);
   if (!initialized || !resuming && existsSync(join(ctx.state, 'launch.json'))) {
@@ -103,15 +136,28 @@ async function snapshot(ctx, resuming = false) {
   try {
     store.db.exec('PRAGMA query_only=ON; BEGIN');
     const project = inspectProject(ctx, store), host = new CoreHost(store);
+    const targets = [];
     const members = await Promise.all(project.members.map(async member => {
       const binding = store.get('native', `${ctx.project_id}:${member.address}`);
       const registered = sameIdentity(binding?.member, member) && seatKey(binding.member) === seatKey(member);
       const live = registered && binding.connected && await host.inspect(member, project).catch(() => null);
       const connected = !!(live?.valid && live.terminal_valid && live.transport === 'native' && live.source.address === member.address
         && !project.member_holds?.some(h => sameIdentity(h.member, member)));
-      return { role: member.role, ...(member.line ? { line: member.line } : {}), registered, connected };
+      const row = { role: member.role, ...(member.line ? { line: member.line } : {}), registered, connected };
+      if (syncNames && connected && live.space) targets.push({ member, space: live.space, row });
+      if (!directory) return row;
+      row.name = memberName(member);
+      row.harness = member.harness;
+      if (connected) {
+        row.pane = `hc:${member.address}`;
+        row.host_state = live.state;
+        row.space = live.space;
+        if (binding.model?.id) row.registered_model = { provider: binding.model.provider, id: binding.model.id };
+      }
+      return row;
     }));
-    const ready = validFixedRoster(project) && members.every(m => m.connected);
+    const fixed = validFixedRoster(project);
+    const ready = fixed && members.every(m => m.connected);
     const { mode, revision, control_epoch, enabled, paused, lines = 1 } = project;
     const result = { state: ready ? 'ready' : 'reconciliation_required', mode, revision, control_epoch, enabled, paused, lines, roles: members };
     if (project.designer) result.designer = true;
@@ -121,6 +167,12 @@ async function snapshot(ctx, resuming = false) {
     if (lines > 1 || project.designer) result.work = store.db.prepare(`SELECT coalesce(json_extract(body,'$.line'),1) AS line,
       json_extract(body,'$.state') AS state, count(*) AS count FROM records
       WHERE kind='task' AND json_extract(body,'$.project_id')=? GROUP BY line,state ORDER BY line,state`).all(ctx.project_id);
+    if (syncNames && fixed) {
+      store.db.exec('COMMIT');
+      syncTabNames(targets);
+      if (!directory) for (const row of members) delete row.sidebar;
+      else for (const row of members) row.sidebar ??= row.connected ? 'unavailable' : 'disconnected';
+    }
     return result;
   } finally { store.close(); }
 }
@@ -305,7 +357,7 @@ async function launch(ctx, recover, lines = 1, designer = false, change, retry) 
   if (expanding) check(result.ok, `扩线中断，已保留原单。核对后可用 --expand-lines ${lines} 接续；启动效果不明时不会补建。`);
   if (result.refused) throw new Error(`AgentTeam · 未变更研究授权（${result.refused}）。请核对额度、课题和控制代次。`);
   check(result.ok, '原生启动未完成，已保留原始回执。请核对原会话和注册表，勿重复启动。');
-  return snapshot(ctx);
+  return snapshot(ctx, { syncNames: change?.kind !== 'research-budget' });
 }
 
 function controllerCommand(ctx, request) {
@@ -335,7 +387,7 @@ export async function projectCommand(action, folder, lines, designer, budget) {
       check(retry, '启动仍在进行或回执不明，请先核对原请求，不重复发送。');
       check(retry.lines === lines, '有其他启动或扩线请求待核，请保留原单。');
     }
-    const view = await snapshot(ctx, !!retry);
+    const view = await snapshot(ctx, { resuming: !!retry });
     check(view.mode === 'live' && !view.enabled && !view.paused, '请先接入原项目并核对人工派发状态。');
     check(lines >= view.lines, '扩线不能缩编。');
     if (!retry && lines === view.lines) return view;
@@ -343,6 +395,7 @@ export async function projectCommand(action, folder, lines, designer, budget) {
       sessions: Object.fromEntries(fixedSeats(lines).filter(slot => slot.line > view.lines).map(slot => [seatKey(slot), randomUUID()])) };
     return launch(ctx, view, lines, undefined, change, retry);
   }
+  if (action === '--members' || action === '--sync-names') return snapshot(ctx, { directory: true, syncNames: action === '--sync-names' });
   const view = await snapshot(ctx);
   check(lines === undefined || view.lines === undefined || view.lines === lines, '已有项目编制固定，不能通过重复接入增减线数。');
   if (action === '--add-member' || action === '--research-budget') {

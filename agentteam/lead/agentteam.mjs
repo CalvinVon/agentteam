@@ -8,6 +8,22 @@ function alma(...args) {
   return execFileSync('alma', args, { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+// Alma titles change with the task. Join only after Core has verified the current pane.
+function addChatTitles(roles = []) {
+  for (const space of new Set(roles.map(row => row.space).filter(Boolean))) {
+    const panes = new Map(roles.filter(row => row.space === space).map(row => [row.pane, row]));
+    let chats;
+    try { chats = alma('herdr', 'chats', `hc:${space}`); }
+    catch { continue; } // Alma is optional, even when the native team is online.
+    for (const line of chats.split('\n')) {
+      const match = /^\s+(hc:\S+)\s+(\S+)\s+\S+\s+(.+)$/.exec(line);
+      const row = match && panes.get(match[1]);
+      if (row && match[2] === row.harness) row.alma_chat = match[3].trim();
+    }
+  }
+  for (const row of roles) delete row.space;
+}
+
 function checkOrigin(thread, wake) {
   const ref = `alma:${thread}`;
   let status;
@@ -81,6 +97,8 @@ if (!args.length || args[0] === '--help') {
   --research 课题号        从标准输入提交课题给总监，只有获准额度内才可调度
   --research-status [课题号]  只读查看研究额度、进度或本版结论
   --status [仓库目录]     本机只读核对项目与成员
+  --members [仓库目录]    按角色和业务线查 Harness、在线终端、登记模型和 Alma 聊天标题
+  --sync-names [仓库目录]  给在线成员的独立默认标签页补上角色和 Harness，保留自定义名称
   --doctor [仓库目录]     查询状态并检查原生宿主依赖
   --recover [仓库目录]    仅接续有退出证明的原生成员
   --goal 任务号 [--line N] [--design] [--run]  多线须指定线号。--design 用共享设计师和该线 QA
@@ -132,7 +150,7 @@ if (!args.length || args[0] === '--help') {
       args.pop();
       check(thread && (action !== '--goal' || args[2] === '--run'), '仅可在当前 Alma 会话为 --run 或 --swarm 启用 --wake。');
     }
-    if (['--connect', '--expand-lines', '--recover', '--archive-empty', '--goal', '--run', '--swarm', '--step', '--add-member', '--research-budget', '--research'].includes(action)) {
+    if (['--connect', '--expand-lines', '--recover', '--archive-empty', '--sync-names', '--goal', '--run', '--swarm', '--step', '--add-member', '--research-budget', '--research'].includes(action)) {
       check(!process.env.AGENTTEAM_SEAT && !process.env.HERDR_TASK_DB, '成员不能递归组队或派工，请沿原任务交接。');
       if (thread) checkOrigin(thread, wake);
     }
@@ -169,13 +187,14 @@ if (!args.length || args[0] === '--help') {
       if (wake) result.wake = await wakeOrigin(thread, result);
       if (result.tasks?.some(task => task.next === 'error')) process.exitCode = 1;
       console.log(JSON.stringify(result));
-    } else if (['--status', '--doctor', '--connect', '--expand-lines', '--recover', '--archive-empty'].includes(action)) {
+    } else if (['--status', '--members', '--sync-names', '--doctor', '--connect', '--expand-lines', '--recover', '--archive-empty'].includes(action)) {
       const expand = action === '--expand-lines';
       if (expand) check(args.length === 2 && /^[2-5]$/.test(target), '请用 --expand-lines N 指定目标总线数（2 到 5）。');
       else check(args.length <= 2 && !target?.startsWith('--'), '仅接受一个目标仓库目录，只有初次接入可指定线数。');
       verify();
       const { projectCommand } = await import('./project.mjs');
       const result = await projectCommand(action, expand ? undefined : target, expand ? Number(target) : number, designer);
+      if (action === '--members' || action === '--sync-names') addChatTitles(result.roles);
       console.log(JSON.stringify(result));
       if (result.state === 'reconciliation_required' || result.missing?.length || action === '--recover' && result.state !== 'ready') process.exitCode = 2;
     } else if (action === '--demo') {

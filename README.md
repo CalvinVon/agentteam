@@ -39,6 +39,10 @@ ln -s "$PWD" ~/.agents/skills/herdr-agent-orchestration
 
 `agentteam/lead/SKILL.md` 用已有 `task-runtime` 记录任务、返修和独立验收。每个本机项目一名技术总监兼 PM，每条线固定一名研发和一名独立 QA。首次 `agentteam --connect` 默认单线，获权后可用 `agentteam --connect --lines 3` 建立三线七席。线数范围 1 到 5。重复接入复用原成员，退出只恢复原线原会话。研发席通过 macOS 沙箱离线自检，升级不会热替换在线进程。
 
+在 Alma 问“团队里谁是谁”，或运行 `agentteam --members [仓库目录]`，按固定角色和业务线查找当前聊天。A 至 E 线对应第 1 至 5 线，单线沿用 A 线。`pane` 是核实在线后的终端，`alma_chat` 是查询时的聊天标题，`registered_model` 是会话登记时的模型。Alma 不可用时仍可查名单。标题和终端忙闲不代表任务归属或验收结果。该命令不会重命名聊天、发消息或启动成员。
+
+建队、扩线、增设设计师和恢复完成后，若 Herdr 已为成员分配独立标签页，Alma 侧边栏会显示类似 `A 线 · 研发 · OMP` 的固定名称，并保留任务摘要。已有项目或桌面稍后才打开时，用 `agentteam --sync-names [仓库目录]` 补名。`sidebar` 返回 `named` 表示已命名，`custom` 表示保留原名，`unavailable` 表示暂无可单独命名的标签页或桌面接口不可用，`disconnected` 表示未核实在线。此操作不恢复进程、不派单。
+
 已有项目另获授权后用 `agentteam --expand-lines 2` 从单线三席扩至双线五席。参数是目标总线数，重复执行不会再建席。原总监和第一线保留，第二线使用独立的研发和 QA。须先结清在途工作、核对原席在线及主控版本，详见[原地扩线](agentteam/lead/references/setup.md)。
 
 首次接入可用 `agentteam --connect --lines 3 --designer 1` 建立八席。已有项目用 `agentteam --add-member designer` 明确增加一名共享设计师。设计目标用 `agentteam --goal spec --design --line 2 --run`，由第二线 QA 独验。总监在任务图上将已通过的版本交给各线。

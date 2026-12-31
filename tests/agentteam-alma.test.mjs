@@ -20,6 +20,8 @@ function workspace(t) {
   mkdirSync(cwd, { recursive: true });
   execFileSync('git', ['init', '--quiet', repo]);
   const env = { HOME: base, PATH: process.env.PATH, XDG_STATE_HOME: join(base, 'state'), XDG_DATA_HOME: join(base, 'data') };
+  env.PATH = `${base}:${env.PATH}`;
+  writeFileSync(join(base, 'herdr-app'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
   const state = join(env.XDG_STATE_HOME, 'herdr-agent-orchestration/projects/demo');
   const local = join(env.XDG_DATA_HOME, 'herdr-agent-orchestration/agentteam-lead');
   function invoke(file, ...args) {
@@ -46,6 +48,7 @@ test('a distributed Skill installs without the source checkout, verifies depende
   assert.equal(f.invoke(offline, '--demo').status, 0);
   assert.match(f.invoke(offline, '按阶段交付并独立验收').stdout, /Project/);
   assert.equal(JSON.parse(f.invoke(offline, '--status').stdout).state, 'uninitialized');
+  assert.equal(JSON.parse(f.invoke(offline, '--members').stdout).state, 'uninitialized');
   assert.equal(existsSync(f.state), false);
   assert.deepEqual(readdirSync(f.repo).sort(), ['.git', 'sub dir']);
   writeFileSync(join(f.skill, 'task-runtime/cli.mjs'), 'changed');
@@ -110,6 +113,10 @@ test('status cannot adopt a same-name project or report a disconnected seat as o
   assert.equal(view.status, 2);
   assert.deepEqual(JSON.parse(view.stdout).roles, [{ role: 'pm', registered: false, connected: false }]);
   assert.doesNotMatch(view.stdout, /private-session|old-core|tasks.sqlite/);
+  const roster = f.invoke(entry, '--members');
+  assert.equal(roster.status, 2);
+  assert.equal(JSON.parse(roster.stdout).roles[0].name, '技术总监兼 PM');
+  assert.doesNotMatch(roster.stdout, /private-session|old-core|tasks.sqlite|hc:old/);
   assert.equal(f.invoke(entry, '--status', f.repo, 'claim').status, 1);
   assert.equal(f.invoke(entry, '--claim').status, 1);
   f.run('--install');
@@ -158,7 +165,8 @@ function localTeam(t, confirmation = false, lines = 1, design = false) {
   const hosts = {};
   for (const m of members) {
     call(m, 'native', { kind: 'session_start', session_file: join(f.state, m.session_id) });
-    hosts[m.address] = { ...m, state: 'live', parent: pm.address, foreground: { cwd: f.repo, pid: process.pid }, status: { app: 'omp', state: 'done' } };
+    hosts[m.address] = { ...m, state: 'live', parent: pm.address, labels: { 'herdr.space': 'team-space' },
+      foreground: { cwd: f.repo, pid: process.pid }, status: { app: 'omp', state: 'done' } };
   }
   const resumed = { ...qa, address: 'tester-resumed', created_ms: members.length + 1 };
   hosts[resumed.address] = { ...hosts[qa.address], ...resumed };
@@ -182,6 +190,74 @@ else process.exit(1);`, { mode: 0o700 });
     reviewer: qa.address, acceptance: ['correct total'], resources: ['v1.txt', 'v2.txt'], notify_parent_result: confirmation, next_action: 'compute' });
   return { ...f, store, pm, dev, qa, designer, resumed, call, project, launch, task, create };
 }
+
+test('members joins changing Alma titles by verified pane without using titles as roles', t => {
+  const f = localTeam(t, false, 2, true);
+  const model = { provider: 'local', id: 'model-one', extra: 'not-for-display' };
+  f.call(f.dev, 'native', { kind: 'session_start', model });
+  const alma = join(f.base, 'alma');
+  writeFileSync(alma, `#!/bin/sh
+[ "$*" = 'herdr chats hc:team-space' ] || exit 1
+cat "$HOME/chats"
+`, { mode: 0o700 });
+  const chats = join(f.base, 'chats');
+  writeFileSync(chats, '    hc:developer-2    omp   working    Tab 5 — 复验 QA\n    hc:tester-2  codex  done   错误宿主\n    hc:extra  omp  done  无关会话\n');
+  const roster = f.run('--members', f.repo);
+  assert.deepEqual(roster.roles.map(r => r.name), ['技术总监兼 PM', 'A 线 · 研发', 'A 线 · 独立 QA', 'B 线 · 研发', 'B 线 · 独立 QA', '共享设计师']);
+  const dev = roster.roles[3];
+  assert.equal(dev.pane, 'hc:developer-2');
+  assert.equal(dev.alma_chat, 'Tab 5 — 复验 QA');
+  assert.deepEqual(dev.registered_model, { provider: 'local', id: 'model-one' });
+  assert.doesNotMatch(JSON.stringify(roster), /错误宿主|无关会话|not-for-display|team-space/);
+  writeFileSync(chats, '    hc:developer-2  omp  done  Tab 5 — 新工作\n');
+  assert.equal(f.run('--members').roles[3].alma_chat, 'Tab 5 — 新工作');
+  writeFileSync(alma, '#!/bin/sh\nexit 1\n');
+  const offline = f.run('--members').roles[3];
+  assert.equal(offline.pane, dev.pane);
+  assert.equal(offline.alma_chat, undefined);
+  assert.deepEqual(f.store.get('project', 'demo'), f.project);
+});
+
+function sidebar(f, space, tabs) {
+  const layout = join(f.base, `${space}.json`);
+  writeFileSync(layout, JSON.stringify({ spaces: [{ id: space, tabs: tabs.map(([id, name, ...addresses]) => ({
+    id, name, terminals: addresses.map(terminal => ({ terminal, app: 'omp' })),
+  })) }] }));
+  writeFileSync(join(f.base, 'herdr-app'), `#!${process.execPath}
+const fs = require('node:fs'), file = ${JSON.stringify(layout)}, view = JSON.parse(fs.readFileSync(file));
+const [action, command, flag, id, option, name] = process.argv.slice(2);
+if (action === 'ls') console.log(JSON.stringify(view));
+else if (action === 'do' && command === 'tab.rename' && flag === '--id' && option === '--name') {
+  view.spaces[0].tabs.find(tab => tab.id === id).name = name;
+  fs.writeFileSync(file, JSON.stringify(view));
+  fs.appendFileSync(file + '.changes', id + '\\n');
+  console.log(JSON.stringify({ok:true}));
+} else process.exit(1);`);
+  return () => ({ names: JSON.parse(readFileSync(layout)).spaces[0].tabs.map(tab => tab.name),
+    changes: existsSync(layout + '.changes') ? readFileSync(layout + '.changes', 'utf8').trim().split('\n').sort() : [] });
+}
+
+test('sidebar names only verified exclusive default tabs and preserves user titles on repeat', t => {
+  const f = localTeam(t, false, 2, true);
+  writeFileSync(join(f.base, 'alma'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const view = sidebar(f, 'team-space', [['a', '1', 'pm'], ['b', '手动名称', 'developer-1'], ['c', '3', 'tester-1', 'extra'],
+    ['d', '4', 'developer-2'], ['e', '5', 'tester-2'], ['f', '6', 'designer'], ['g', '7', 'unrelated']]);
+  f.run('--members');
+  f.run('--status');
+  assert.deepEqual(view().changes, []);
+  f.call(f.qa, 'native', { kind: 'session_shutdown' });
+  for (let n = 0; n < 2; n++) {
+    const result = f.invoke(entry, '--sync-names', f.repo);
+    assert.equal(result.status, 2, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).roles.map(m => m.sidebar), ['named', 'custom', 'unavailable', 'named', 'disconnected', 'named']);
+    assert.deepEqual(view(), { names: ['技术总监兼 PM · OMP', '手动名称', '3', 'B 线 · 研发 · OMP', '5', '共享设计师 · OMP', '7'], changes: ['a', 'd', 'f'] });
+  }
+  const wrong = sidebar(f, 'another-space', [['a', '1', 'pm']]);
+  const result = f.invoke(entry, '--sync-names');
+  assert.equal(JSON.parse(result.stdout).roles[0].sidebar, 'unavailable');
+  assert.deepEqual(wrong().changes, []);
+  assert.deepEqual(f.store.get('project', 'demo'), f.project);
+});
 
 test('external threads cannot join, replace a seat, claim work or alter dispatch in a fixed team', t => {
   const f = localTeam(t), { project, pm, dev, qa, call, store } = f;
@@ -413,6 +489,10 @@ test('expand-lines resumes interrupted launch and binding on the original contro
     try { return s.get('project', 'demo'); } finally { s.close(); }
   };
   const before = project();
+  writeFileSync(join(base, 'alma'), '#!/bin/sh\nexit 1\n', { mode: 0o700 });
+  const tabs = sidebar(f, 'isolated', [['pm', '1', 'pm'], ['dev', '2', 'developer-2'], ['qa', '3', 'tester-2']]);
+  const firstLine = f.run('--members').roles.slice(1).map(row => [row.name, row.pane]);
+  assert.deepEqual(firstLine, [['A 线 · 研发', 'hc:developer-1'], ['A 线 · 独立 QA', 'hc:tester-1']]);
   const run = (...args) => promisify(execFile)(process.execPath, [entry, ...args], { cwd: repo, env, timeout: 20000 })
     .then(({stdout}) => JSON.parse(stdout), e => { throw new Error(e.stderr + errors()); });
   const expand = () => run('--expand-lines', '2');
@@ -434,6 +514,8 @@ test('expand-lines resumes interrupted launch and binding on the original contro
   assert.equal(ready.state, 'ready', errors());
   assert.deepEqual(ready.roles.map(m => [m.role, m.line]), [['pm', undefined], ['developer', 1], ['tester', 1], ['developer', 2], ['tester', 2]]);
   assert.deepEqual(await expand(), ready);
+  assert.deepEqual(tabs(), { names: ['技术总监兼 PM · OMP', 'B 线 · 研发 · OMP', 'B 线 · 独立 QA · OMP'], changes: ['dev', 'pm', 'qa'] });
+  assert.deepEqual(f.run('--members').roles.slice(1, 3).map(row => [row.name, row.pane]), firstLine);
   assert.equal(ready.revision, before.revision + 1);
   assert.equal(ready.control_epoch, before.control_epoch);
   assert.equal(ready.enabled, false);

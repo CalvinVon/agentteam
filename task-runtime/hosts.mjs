@@ -29,6 +29,7 @@ export class CoreHost {
     const valid = base && (nativeValid || rpcValid);
     return { valid: !!valid, terminal_valid: !!(base && (target.status?.app === member.harness || managed)),
       session_identity: nativeValid || rpcValid ? 'confirmed' : 'unknown', transport: rpcValid ? 'rpc' : nativeValid ? 'native' : null,
+      space: target.labels?.['herdr.space'],
       reason: valid ? null : 'matching live native or managed RPC session binding required',
       state: target.status?.state ?? 'unknown', source: { core_id: server.core.id, version: server.version, address: target.address, created_ms: target.created_ms, turn: target.turn, native_session: (nativeValid || rpcValid) ? member.session_id : null, observed_at: Date.now() } };
   }

@@ -6,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { check, install, markInUse, privateDirectory, root } from './install.mjs';
 
 const stateHome = resolve(process.env.XDG_STATE_HOME || join(homedir(), '.local/state'));
-const { fixedSeatTools, validFixedRoster, seatKey, TaskStore } = await import(join(root, 'task-runtime/store.mjs'));
+const { fixedSeats, fixedSeatTools, validFixedRoster, seatKey, TaskStore } = await import(join(root, 'task-runtime/store.mjs'));
 const { researchStatus } = await import(join(root, 'task-runtime/research.mjs'));
 export function hc(...args) {
   args.splice(args.includes('--') ? args.indexOf('--') : args.length, 0, '--json');
@@ -46,7 +46,7 @@ export function save(path, value) {
 export function receive(path, timeout = 45000) {
   return new Promise((resolve, reject) => {
     const watcher = watch(dirname(path), inspect);
-    const timer = setTimeout(() => inspect(true), timeout);
+    const timer = timeout && setTimeout(() => inspect(true), timeout);
     function finish(error, value) {
       watcher.close(); clearTimeout(timer);
       if (error) reject(error); else resolve(value);
@@ -79,9 +79,22 @@ export function researchView(topic) {
   } finally { store.close(); }
 }
 
-async function snapshot(ctx) {
+function interruptedExpansion(ctx) {
+  const file = join(ctx.state, 'launch.json');
+  if (!privatePath(file)) return;
+  const request = JSON.parse(readFileSync(file, 'utf8'));
+  if (request.repo !== ctx.repo || request.change?.kind !== 'expand-lines' || !/^[a-f0-9-]{36}$/.test(request.operation_id)) return;
+  const result = join(ctx.state, `${request.operation_id}.result`);
+  if (privatePath(result) && JSON.parse(readFileSync(result, 'utf8')).ok === false) return request;
+}
+
+async function snapshot(ctx, resuming = false) {
   if (!privatePath(ctx.state, true)) return { state: 'uninitialized' };
-  if (!privatePath(ctx.db) || existsSync(join(ctx.state, 'launch.json'))) {
+  const initialized = privatePath(ctx.db);
+  if (!initialized || !resuming && existsSync(join(ctx.state, 'launch.json'))) {
+    const retry = initialized && interruptedExpansion(ctx);
+    if (retry) return { state: 'reconciliation_required', target_lines: retry.lines,
+      reason: `扩线中断，请核对原回执，用 --expand-lines ${retry.lines} 接续原单。` };
     return { state: 'reconciliation_required', reason: '启动尚未完成，请核对原回执，不要重复创建。' };
   }
   const { TaskStore, sameIdentity } = await import(join(root, 'task-runtime/store.mjs'));
@@ -112,9 +125,11 @@ async function snapshot(ctx) {
   } finally { store.close(); }
 }
 
-export function projectContext(ctx) {
+export function projectContext(ctx, existingTask = false) {
   if (!privatePath(ctx.state, true)) return { state: 'uninitialized' };
-  if (!privatePath(ctx.db) || existsSync(join(ctx.state, 'launch.json'))) {
+  const launching = existsSync(join(ctx.state, 'launch.json'));
+  const retry = launching && existingTask && interruptedExpansion(ctx);
+  if (!privatePath(ctx.db) || launching && !retry) {
     return { state: 'reconciliation_required', reason: '启动尚未完成，请核对原回执，不要重复创建。' };
   }
   const store = TaskStore.openExisting(ctx.db);
@@ -122,6 +137,9 @@ export function projectContext(ctx) {
     store.db.exec('PRAGMA query_only=ON; BEGIN');
     const project = inspectProject(ctx, store);
     const { mode, revision, control_epoch, enabled, paused, lines = 1 } = project;
+    // A task may have started between preflight and commit. Let the unchanged original roster settle it.
+    if (retry) check(revision === retry.revision && control_epoch === retry.epoch && lines === retry.change.from,
+      '扩线已登记或原控制权已变化，请先核对扩线回执。');
     const result = { mode, revision, control_epoch, enabled, paused, lines };
     if (project.designer) result.designer = true;
     if (store.get('research-budget', ctx.project_id)) result.research = researchStatus(store, project);
@@ -130,7 +148,7 @@ export function projectContext(ctx) {
 }
 
 export function seatCommand(ctx, dir, { role, line }, session, parent, file, lines) {
-  const seat = role === 'pm' ? `你是全项目技术总监兼 PM，统一架构、接口、分线、跨线依赖和最终汇总。共 ${lines} 条线。`
+  const seat = role === 'pm' ? `你是全项目技术总监兼 PM，统一架构、接口、分线、跨线依赖和最终汇总。启动时共 ${lines} 条线，当前编制以 show 返回的成员和线号为准。`
     : role === 'designer' ? '你是全项目唯一共享设计师，按本次设计任务指定的验收线交付。'
     : `你是第 ${line ?? 1} 线的${role === 'developer' ? '研发' : '独立 QA'}，仅承接本线任务和获权的依赖。`;
   const brief = execFileSync('node', [join(dir, 'agentteam.mjs'), '--brief', { pm: 'Lead', developer: 'Developer', tester: 'QA', designer: 'Designer' }[role]], {
@@ -216,7 +234,8 @@ function resumeFile(member, binding) {
   return binding.session_file;
 }
 
-async function launch(ctx, recover, lines = 1, designer = false, change) {
+async function launch(ctx, recover, lines = 1, designer = false, change, retry) {
+  const expanding = change?.kind === 'expand-lines';
   const missing = preflight();
   check(!missing.length, `请先安装或启动 ${missing.join('、')}，再接入项目。尚未创建成员。`);
   const core = hc('server', 'status').core.id;
@@ -230,7 +249,14 @@ async function launch(ctx, recover, lines = 1, designer = false, change) {
       const project = inspectProject(ctx, store);
       check(!project.paused && !project.enabled && validFixedRoster(project) && project.revision === recover.revision
         && project.control_epoch === recover.control_epoch, '当前项目需要原生主控核对控制权和成员。');
-      lines = project.lines ?? 1;
+      if (expanding) {
+        check(recover.state === 'ready' || retry && recover.roles.every(r => r.connected || r.line > change.from),
+          '扩线前请先核对所有原席位的在线身份。');
+        if (retry) check(retry.core === core && retry.session === project.parent.session_id && retry.epoch === project.control_epoch
+          && (project.revision === retry.revision && (project.lines ?? 1) === change.from
+            || project.revision === retry.revision + 1 && project.lines === lines), '原扩线请求的项目或控制权已变更。');
+        if (project.lines !== lines) store.checkExpansion(project, lines);
+      } else lines = project.lines ?? 1;
       designer = !!project.designer || change?.kind === 'add-designer';
       const online = recover.roles.filter(row => row.connected).map(seatKey);
       const parent = project.parent;
@@ -246,7 +272,10 @@ async function launch(ctx, recover, lines = 1, designer = false, change) {
       if (online.length) {
         const current = hc('get', parent.address), binding = store.get('native', `${ctx.project_id}:${parent.address}`);
         check(current.labels?.['agentteam.recover'] === '1', '当前主控使用旧版，需在无未结执行时按原会话升级主控。');
-        check(!change || current.labels['agentteam.specialists'] === '1', '原主控不支持专业席位，须先按原会话升级。未发送请求。');
+        if (expanding) check(current.labels['agentteam.expand'] === '1' && current.address === parent.address
+          && (!retry || retry.partial.pid === binding.pid && sameIdentity(retry.partial.parent, parent)),
+          '原主控不支持原地扩线或身份已变化。请先按原会话升级并核对，未发送请求。');
+        else check(!change || current.labels['agentteam.specialists'] === '1', '原主控不支持专业席位，须先按原会话升级。未发送请求。');
         check(parent.core_id === core && current.state === 'live' && current.created_ms === parent.created_ms
           && current.foreground?.pid === binding.pid && ['idle','done'].includes(current.status?.state), '请等待原生主控空闲。');
         partial = { parent, members: project.members, pid: binding.pid, status: current.status.state };
@@ -255,8 +284,9 @@ async function launch(ctx, recover, lines = 1, designer = false, change) {
       revision = project.revision; epoch = project.control_epoch;
     } finally { store.close(); }
   }
-  const request = { repo: ctx.repo, session, core, revision, epoch, lines, designer, change, files, partial, operation_id: randomUUID() };
+  const request = retry ?? { repo: ctx.repo, session, core, revision, epoch, lines, designer, change, files, partial, operation_id: randomUUID() };
   const file = join(ctx.state, 'launch.json');
+  const resultPath = join(ctx.state, `${request.operation_id}.result`);
   const start = partial ? ['send', ...(partial.status === 'idle' ? ['--if', 'idle'] : []), partial.parent.address,
     `/${change ? 'agentteam-admin' : 'agentteam-recover'} ${request.operation_id}`] : controllerCommand(ctx, request);
   if (!partial) {
@@ -266,10 +296,13 @@ async function launch(ctx, recover, lines = 1, designer = false, change) {
       privateDirectory(join(ctx.state, 'sessions'));
     }
   }
-  writeFileSync(file, JSON.stringify(request), { flag: 'wx', mode: 0o600, flush: true });
+  // Only a recorded end of the prior admin attempt authorizes another attempt on the same tickets.
+  if (retry) renameSync(resultPath, `${resultPath}.${randomUUID()}`);
+  else writeFileSync(file, JSON.stringify(request), { flag: 'wx', mode: 0o600, flush: true });
   const receipt = hc(...start);
-  save(join(ctx.state, `${request.operation_id}.receipt`), receipt);
-  const result = await receive(join(ctx.state, `${request.operation_id}.result`), 65000);
+  save(join(ctx.state, `${request.operation_id}${retry ? '.' + randomUUID() : ''}.receipt`), receipt);
+  const result = await receive(resultPath, 65000);
+  if (expanding) check(result.ok, `扩线中断，已保留原单。核对后可用 --expand-lines ${lines} 接续；启动效果不明时不会补建。`);
   if (result.refused) throw new Error(`AgentTeam · 未变更研究授权（${result.refused}）。请核对额度、课题和控制代次。`);
   check(result.ok, '原生启动未完成，已保留原始回执。请核对原会话和注册表，勿重复启动。');
   return snapshot(ctx);
@@ -285,13 +318,31 @@ function controllerCommand(ctx, request) {
   return ['run', '--bg', '--no-parent', '--no-notify', '--cwd', ctx.repo,
     '--label', `herdr.space=${space}`, ...(tab ? ['--label', `herdr.tab=${tab}`] : []), '--label', `agentteam.runtime=${version}`,
     '--label', `agentteam.lines=${request.lines}`, '--label', `agentteam.designer=${Number(request.designer)}`,
-    '--label', 'agentteam.specialists=1', '--label', 'agentteam.recover=1', '--label', `agentteam.controller=${request.operation_id}`, '--', ...args];
+    '--label', 'agentteam.expand=1', '--label', 'agentteam.specialists=1', '--label', 'agentteam.recover=1', '--label', `agentteam.controller=${request.operation_id}`, '--', ...args];
 }
 
 export async function projectCommand(action, folder, lines, designer, budget) {
-  check(lines === undefined || action === '--connect' && Number.isInteger(lines) && lines >= 1 && lines <= 5, '建项线数须为 1 到 5。');
+  const expand = action === '--expand-lines';
+  check(expand ? Number.isInteger(lines) && lines >= 2 && lines <= 5
+    : lines === undefined || action === '--connect' && Number.isInteger(lines) && lines >= 1 && lines <= 5, '请核对项目线数。');
   const ctx = projectFor(folder);
   if (action === '--archive-empty') return archiveEmpty(ctx);
+  if (expand) {
+    const file = join(ctx.state, 'launch.json');
+    let retry;
+    if (privatePath(ctx.state, true) && existsSync(file)) {
+      retry = interruptedExpansion(ctx);
+      check(retry, '启动仍在进行或回执不明，请先核对原请求，不重复发送。');
+      check(retry.lines === lines, '有其他启动或扩线请求待核，请保留原单。');
+    }
+    const view = await snapshot(ctx, !!retry);
+    check(view.mode === 'live' && !view.enabled && !view.paused, '请先接入原项目并核对人工派发状态。');
+    check(lines >= view.lines, '扩线不能缩编。');
+    if (!retry && lines === view.lines) return view;
+    const change = retry?.change ?? { kind: 'expand-lines', from: view.lines,
+      sessions: Object.fromEntries(fixedSeats(lines).filter(slot => slot.line > view.lines).map(slot => [seatKey(slot), randomUUID()])) };
+    return launch(ctx, view, lines, undefined, change, retry);
+  }
   const view = await snapshot(ctx);
   check(lines === undefined || view.lines === undefined || view.lines === lines, '已有项目编制固定，不能通过重复接入增减线数。');
   if (action === '--add-member' || action === '--research-budget') {

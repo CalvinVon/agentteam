@@ -93,7 +93,7 @@ export function readTask(store, project, command, input) {
     const tasks = store.db.prepare(`SELECT id AS task_id, json_extract(body,'$.goal') AS goal,
       json_extract(body,'$.state') AS state, json_extract(body,'$.revision') AS revision,
       json_extract(body,'$.owner') AS owner, json_extract(body,'$.reviewer') AS reviewer,
-      ${project.lines ? "json_extract(body,'$.line') AS line," : ''}
+      ${project.lines ? "coalesce(json_extract(body,'$.line'),1) AS line," : ''}
       ${project.designer ? "json_extract(body,'$.design') AS design," : ''}
       json_extract(body,'$.runs[#-1].member.address') AS executor FROM records
       WHERE kind='task' AND json_extract(body,'$.project_id')=? AND (? OR ? IN
@@ -209,14 +209,14 @@ export function readTask(store, project, command, input) {
   } else if (command === 'show') {
     const { project_id, task_id, revision, goal, acceptance, source, constraints, constraint_version, contract, resources, resource_scope, owner, responsible, reviewer, state, next_action, dependencies, artifacts, reviews, current_run_id, questions, input_coverage, coverage_source, stall, reconciliation, coordination } = t;
     return { project_id, task_id, revision, goal, acceptance, source, constraints, constraint_version, contract, resources, resource_scope, owner, responsible, reviewer, state, next_action, dependencies, artifacts, reviews, current_run_id, questions, input_coverage, coverage_source, stall, reconciliation, coordination,
-      ...(t.line ? { line: t.line } : {}),
+      ...(project.lines ? { line: t.line ?? 1 } : {}),
       ...(t.design ? { design: true } : {}),
       ...(!completeContract(contract) || artifacts.some(a => !a.sha256) ? { legacy_incomplete: true } : {}),
       runs: t.runs.map(({run_id, member, purpose, state, baseline, control_epoch, constraint_version, delivery_id, previous_run_id, dependency_id, dependency_version, last_operation, recovery_from}) => ({run_id, member, purpose, state, baseline, control_epoch, constraint_version, delivery_id, previous_run_id, dependency_id, dependency_version, last_operation, recovery_from})) };
   }
   else value = recoveryContext(store, project.project_id, id, input.max_bytes, owner);
   if (business && command === 'show') {
-    if (t.line) value.line = t.line;
+    if (project.lines) value.line = t.line ?? 1;
     if (t.design) value.design = true;
     if (t.delegation) value.delegation = t.delegation;
     if (t.active_swarm) value.active_swarm = t.active_swarm;

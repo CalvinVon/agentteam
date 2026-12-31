@@ -75,6 +75,7 @@ if (!args.length || args[0] === '--help') {
   console.log(`AgentTeam Lead
   agentteam "目标"        只读选择执行策略
   --connect [仓库目录] [--lines N] [--designer 1]  首次固定 1 至 5 条线，可加一名共享设计师
+  --expand-lines N        已接入项目扩至共 N 条线（2 至 5），不缩编，同一目标复用原席
   --add-member designer   明确给当前项目增加一名共享设计师，已有则复用
   --research-budget       从标准输入读取研究总额度和批准资料 JSON，默认并发 2
   --research 课题号        从标准输入提交课题给总监，只有获准额度内才可调度
@@ -131,7 +132,7 @@ if (!args.length || args[0] === '--help') {
       args.pop();
       check(thread && (action !== '--goal' || args[2] === '--run'), '仅可在当前 Alma 会话为 --run 或 --swarm 启用 --wake。');
     }
-    if (['--connect', '--recover', '--archive-empty', '--goal', '--run', '--swarm', '--step', '--add-member', '--research-budget', '--research'].includes(action)) {
+    if (['--connect', '--expand-lines', '--recover', '--archive-empty', '--goal', '--run', '--swarm', '--step', '--add-member', '--research-budget', '--research'].includes(action)) {
       check(!process.env.AGENTTEAM_SEAT && !process.env.HERDR_TASK_DB, '成员不能递归组队或派工，请沿原任务交接。');
       if (thread) checkOrigin(thread, wake);
     }
@@ -168,11 +169,13 @@ if (!args.length || args[0] === '--help') {
       if (wake) result.wake = await wakeOrigin(thread, result);
       if (result.tasks?.some(task => task.next === 'error')) process.exitCode = 1;
       console.log(JSON.stringify(result));
-    } else if (['--status', '--doctor', '--connect', '--recover', '--archive-empty'].includes(action)) {
-      check(args.length <= 2 && !target?.startsWith('--'), '仅接受一个目标仓库目录，只有初次接入可指定线数。');
+    } else if (['--status', '--doctor', '--connect', '--expand-lines', '--recover', '--archive-empty'].includes(action)) {
+      const expand = action === '--expand-lines';
+      if (expand) check(args.length === 2 && /^[2-5]$/.test(target), '请用 --expand-lines N 指定目标总线数（2 到 5）。');
+      else check(args.length <= 2 && !target?.startsWith('--'), '仅接受一个目标仓库目录，只有初次接入可指定线数。');
       verify();
       const { projectCommand } = await import('./project.mjs');
-      const result = await projectCommand(action, target, number, designer);
+      const result = await projectCommand(action, expand ? undefined : target, expand ? Number(target) : number, designer);
       console.log(JSON.stringify(result));
       if (result.state === 'reconciliation_required' || result.missing?.length || action === '--recover' && result.state !== 'ready') process.exitCode = 2;
     } else if (action === '--demo') {
@@ -187,7 +190,8 @@ if (!args.length || args[0] === '--help') {
       console.log(`${plan.mode}  ·  ${plan.reason}\n仅建议，未创建项目或派发工作。${route[plan.mode]}`);
     }
   } catch (error) {
-    const message = error.message.startsWith('AgentTeam ·') ? error.message : error.code === 'EEXIST'
+    const message = error.code === 'expansion_busy' ? '请先核清在途任务、审批、资源占用和未结交接，再扩线。'
+      : error.message.startsWith('AgentTeam ·') ? error.message : error.code === 'EEXIST'
       ? '已有接入正在进行。请查询原项目状态，不重复启动。'
       : error.message.includes('git --no-optional-locks') ? '未找到 Git 仓库，请指定项目根目录。'
       : `请检查安装完整性、仓库目录和原启动回执（${error.code || '宿主不可用'}）。`;

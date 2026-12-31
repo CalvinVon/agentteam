@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile, spawnSync, execFileSync } from 'node:child_process';
+import { execFile, fork, spawnSync, execFileSync } from 'node:child_process';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, watch, writeFileSync } from 'node:fs';
@@ -308,7 +309,7 @@ test('developer can self-check locally but cannot launch an external host client
     assert.equal(f.task().state, 'needs_coordination');
   });
 
-test('only explicit initial staffing can select the line count and a multi-line goal pins its line', t => {
+test('connect cannot resize an existing project and a multi-line goal pins its line', t => {
   const blank = workspace(t);
   for (const value of ['0', '-1', '2.5', '6', '100', '01', '']) assert.match(blank.invoke(entry, '--connect', '--lines', value).stderr, /1 到 5/);
   assert.equal(existsSync(blank.state), false);
@@ -333,8 +334,8 @@ test('only explicit initial staffing can select the line count and a multi-line 
   assert.equal(f.store.all('native').length, 11);
 });
 
-function lineWork(t, design = false) {
-  const f = localTeam(t, false, 2, design), { pm, store, call, project } = f;
+function lineWork(t, design = false, f = localTeam(t, false, 2, design)) {
+  const { pm, store, call, project } = f;
   const create = (id, line, path = `${id}.txt`, fields = {}) => call(pm, 'create', { task_id: id, line, expected_revision: 0,
     goal: 'sum', owner: `developer-${line}`, reviewer: `tester-${line}`, acceptance: ['correct'], resources: [path], next_action: 'compute', ...fields });
   const task = id => store.get('task', id);
@@ -361,6 +362,181 @@ function lineWork(t, design = false) {
     native_session_id: actor.session_id, native_pid: process.pid });
   return { ...f, create, task, claim, deliver, inbox };
 }
+
+test('expand-lines requires explicit size, a compatible controller and a settled project before sending', t => {
+  const f = localTeam(t);
+  const expand = (...args) => f.invoke(entry, '--expand-lines', ...args);
+  for (const args of [[], ['1'], ['02'], ['2', '3'], ['6'], ['--lines', '2']]) assert.match(expand(...args).stderr, /目标总线数/);
+  f.env.AGENTTEAM_SEAT = 'developer';
+  assert.match(expand('2').stderr, /递归/);
+  delete f.env.AGENTTEAM_SEAT;
+  f.env.HC_CALL_LOG = join(f.base, 'calls');
+  writeFileSync(join(f.base, 'omp'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+  assert.match(expand('2').stderr, /旧版|升级/);
+  assert.match(f.invoke(entry, '--connect', '--lines', '2').stderr, /编制固定/);
+  for (const flag of ['enabled', 'paused']) {
+    f.store.put('project', 'demo', { ...f.project, [flag]: true });
+    assert.match(expand('2').stderr, /人工派发/);
+  }
+  f.store.put('project', 'demo', f.project);
+  f.create();
+  assert.match(expand('2').stderr, /在途/);
+  assert.equal(existsSync(join(f.state, 'launch.json')), false);
+  assert.doesNotMatch(readFileSync(f.env.HC_CALL_LOG, 'utf8'), /send|run/);
+  const multiple = localTeam(t, false, 3);
+  assert.match(multiple.invoke(entry, '--expand-lines', '2').stderr, /不能缩编/);
+  assert.equal(multiple.run('--expand-lines', '3').roles.length, 7);
+});
+
+test('expand-lines resumes interrupted launch and binding on the original controller without duplicating either seat', async t => {
+  const f = workspace(t), { base, env, repo, state } = f;
+  const host = fileURLToPath(new URL('./fixtures/expansion-host.mjs', import.meta.url));
+  env.PATH = `${base}:${env.PATH}`;
+  env.TEST_STATE = state;
+  writeFileSync(join(base, 'hc'), `#!/bin/sh\nexec "${process.execPath}" "${host}" "$@"\n`, { mode: 0o700 });
+  writeFileSync(join(base, 'omp'), '#!/bin/sh\n[ "$1" = --version ]\n', { mode: 0o700 });
+  const request = { repo, session: randomUUID(), operation_id: randomUUID(), lines: 1, designer: false, files: {},
+    revision: 0, epoch: 0, core: 'fixture' };
+  mkdirSync(state, { recursive: true, mode: 0o700 });
+  const save = (file, data) => writeFileSync(file, JSON.stringify(data), { mode: 0o600 });
+  const read = file => JSON.parse(readFileSync(file));
+  const launch = join(state, 'launch.json');
+  save(launch, request);
+  save(join(state, `${request.operation_id}.receipt`), { address: 'pm' });
+  const controller = fork(host, ['seat', request.session], { cwd: repo, env: { ...env,
+    HERDR_TASK_PROJECT: 'demo', AGENTTEAM_SEAT: 'pm', HC_TERMINAL_ID: 'pm', HERDR_TASK_TOOLS: 'read,glob,grep' } });
+  t.after(() => controller.kill());
+  const errors = () => existsSync(join(base, 'errors')) ? readFileSync(join(base, 'errors'), 'utf8') : '';
+  assert.equal(await Promise.race([once(controller, 'message').then(([msg]) => msg), once(controller, 'exit').then(errors)]), 'ready');
+  const project = () => {
+    const s = TaskStore.openExisting(join(state, 'tasks.sqlite'));
+    try { return s.get('project', 'demo'); } finally { s.close(); }
+  };
+  const before = project();
+  const run = (...args) => promisify(execFile)(process.execPath, [entry, ...args], { cwd: repo, env, timeout: 20000 })
+    .then(({stdout}) => JSON.parse(stdout), e => { throw new Error(e.stderr + errors()); });
+  const expand = () => run('--expand-lines', '2');
+  writeFileSync(join(base, 'interrupt-launch'), '');
+  const competing = await Promise.allSettled([expand(), expand()]);
+  assert.ok(competing.every(r => r.status === 'rejected'), JSON.stringify(competing));
+  assert.ok(competing.some(r => /扩线中断/.test(r.reason.message)), String(competing[0].reason));
+  assert.deepEqual(project(), before);
+  const pending = read(launch);
+  const status = f.invoke(entry, '--status');
+  assert.equal(status.status, 2);
+  assert.equal(JSON.parse(status.stdout).target_lines, 2);
+  await assert.rejects(run('--expand-lines', '3'), /其他启动或扩线/);
+  writeFileSync(join(base, 'interrupt-bind'), '');
+  await assert.rejects(expand(), /扩线中断/);
+  assert.equal(project().members.length, 5);
+  assert.deepEqual(read(launch), pending);
+  const ready = await expand();
+  assert.equal(ready.state, 'ready', errors());
+  assert.deepEqual(ready.roles.map(m => [m.role, m.line]), [['pm', undefined], ['developer', 1], ['tester', 1], ['developer', 2], ['tester', 2]]);
+  assert.deepEqual(await expand(), ready);
+  assert.equal(ready.revision, before.revision + 1);
+  assert.equal(ready.control_epoch, before.control_epoch);
+  assert.equal(ready.enabled, false);
+  assert.deepEqual(project().members.slice(0, 3), before.members.map((m, i) => i ? { ...m, line: 1 } : m));
+  assert.deepEqual(readFileSync(join(base, 'runs'), 'utf8').trim().split('\n'), ['developer-1', 'tester-1', 'developer-2', 'tester-2']);
+  assert.equal(existsSync(launch), false);
+  const registry = fileURLToPath(new URL('../scripts/team_registry.py', import.meta.url));
+  const registered = JSON.parse(execFileSync('python3', [registry, 'list'], { cwd: repo, env: { ...env, HERDR_TASK_PROJECT: 'demo',
+    HERDR_TASK_DB: join(state, 'tasks.sqlite'), HC_TERMINAL_ID: 'pm', AGENTTEAM_SEAT: 'pm' } }));
+  assert.deepEqual(registered.filter(r => r.available).map(r => r.address).sort(), ['developer-1', 'developer-2', 'tester-1', 'tester-2']);
+  for (const n of [1, 2]) {
+    const goal = spawnSync(process.execPath, [entry, '--goal', `line${n}`, '--line', String(n)], { cwd: repo, env, input: 'sum', encoding: 'utf8' });
+    assert.equal(goal.status, 0, goal.stderr);
+    assert.match(readFileSync(join(base, 'goals'), 'utf8'), new RegExp(`line${n}.*line:${n}`));
+  }
+  const prior = project();
+  for (const address of ['developer-1', 'tester-2']) {
+    const path = join(base, address);
+    save(path, { ...read(path), state: 'finished' });
+  }
+  assert.equal((await run('--recover')).state, 'ready');
+  assert.deepEqual(project().members.map(m => m.session_id), prior.members.map(m => m.session_id));
+  assert.deepEqual(project().members.map(m => m.address), ['pm', 'developer-1-resumed', 'tester-1', 'developer-2', 'tester-2-resumed']);
+});
+
+function expansion(f, line) {
+  return { expected_revision: f.store.get('project', 'demo').revision, operation_id: randomUUID(), lines: line,
+    source: 'herdr:verified-expansion', additions: ['developer', 'tester'].map(role => ({ launch: randomUUID(),
+      member: { ...f.pm, role, line, address: `${role}-${line}`, session_id: randomUUID(), created_ms: 100 + line * 2 + Number(role === 'tester') } })) };
+}
+
+test('line expansion retains a shared designer and rejects held, unknown and stale changes', t => {
+  const f = localTeam(t, false, 2, true), { store, pm, project } = f;
+  const request = expansion(f, 5);
+  request.additions.unshift(...expansion(f, 3).additions, ...expansion(f, 4).additions);
+  const expand = () => f.call(pm, 'expand-lines', request);
+  store.put('project', 'demo', { ...project, member_holds: [{ member: f.dev }] });
+  assert.throws(expand, { code: 'fixed_team' });
+  store.put('project', 'demo', project);
+  const delivery = { project_id: 'demo', task_id: 'prior', delivery_id: 'original', recipient: f.qa };
+  store.put('delivery', 'original', { ...delivery, state: 'unknown' });
+  assert.throws(expand, { code: 'expansion_busy' });
+  store.put('delivery', 'original', { ...delivery, state: 'superseded' });
+  assert.equal(expand().lines, 5);
+  const grown = store.get('project', 'demo');
+  assert.equal(grown.members.length, 12);
+  assert.deepEqual(grown.members.slice(0, project.members.length), project.members);
+  assert.equal(grown.designer, true);
+  assert.throws(() => f.call(pm, 'expand-lines', { ...request, operation_id: randomUUID() }), { code: 'fixed_team' });
+});
+
+test('line expansion is atomic, protects active work and lets each original or new pair review only its own version', t => {
+  const f = lineWork(t, false, localTeam(t)), { store, call, pm, dev, qa } = f;
+  const request = expansion(f, 2), expand = fields => call(pm, 'expand-lines', { ...request, ...fields });
+  assert.throws(() => call(dev, 'expand-lines', request), { code: 'fixed_team' });
+  assert.throws(() => expand({ additions: request.additions.slice(0, 1) }), { code: 'fixed_team' });
+  assert.throws(() => expand({ expected_revision: 0 }), { code: 'fixed_team' });
+  assert.throws(() => expand({ control_epoch: 1 }), { code: 'epoch_conflict' });
+  const duplicate = structuredClone(request.additions);
+  duplicate[1].member.session_id = qa.session_id;
+  assert.throws(() => expand({ additions: duplicate }), { code: 'fixed_team' });
+  assert.deepEqual(store.get('project', 'demo'), f.project);
+  call(pm, 'create', { task_id: 'old', expected_revision: 0, owner: dev.address, reviewer: qa.address,
+    goal: 'sum', acceptance: ['correct'], resources: ['old.txt'], next_action: 'compute' });
+  f.claim('old', dev);
+  const active = f.task('old');
+  assert.throws(() => expand(), { code: 'expansion_busy' });
+  assert.deepEqual(f.task('old'), active);
+  f.deliver('old', dev);
+  const review = (id, tester) => {
+    const [delivery] = f.inbox(tester);
+    assert.equal(delivery.task_id, id);
+    const run = f.claim(id, tester, delivery);
+    return call(tester, 'review', { task_id: id, expected_revision: run.revision, run_id: run.current_run_id,
+      version: 'v1', result: 'pass', covered: ['correct'], evidence: 'checked 4+7' });
+  };
+  review('old', qa);
+  const old = f.task('old'), deliveries = store.all('delivery');
+  const result = expand();
+  assert.deepEqual(expand(), result);
+  const project = store.get('project', 'demo');
+  assert.deepEqual(project.members, [pm, { ...dev, line: 1 }, { ...qa, line: 1 }, ...request.additions.map(a => a.member)]);
+  assert.equal(project.revision, 2);
+  assert.equal(project.control_epoch, 0);
+  assert.equal(project.enabled, false);
+  assert.deepEqual(f.task('old'), old);
+  assert.deepEqual(store.all('delivery'), deliveries);
+  assert.equal(f.run('--progress', 'old').line, 1);
+  assert.equal(readTask(store, project, 'show', { actor: pm, include_tasks: true }).tasks[0].line, 1);
+  const [, a, qa1, b, qa2] = project.members;
+  for (const m of [b, qa2]) call(m, 'native', { kind: 'session_start', session_file: join(f.state, m.session_id) });
+  assert.throws(() => f.create('wrong', 2, 'wrong.txt', { reviewer: qa1.address }), { code: 'fixed_team' });
+  f.create('a', 1, 'a.txt', { owner: a.address, reviewer: qa1.address }); f.create('b', 2);
+  f.claim('a', a); f.claim('b', b);
+  f.deliver('a', a); f.deliver('b', b);
+  assert.throws(() => readTask(store, project, 'show', { actor: qa1, task_id: 'b' }), { code: 'task_read_scope' });
+  for (const [id, tester] of [['a', qa1], ['b', qa2]]) {
+    const done = review(id, tester);
+    assert.equal(done.state, 'done');
+    assert.equal(done.reviews[0].reviewer.session_id, tester.session_id);
+    assert.equal(done.reviews[0].version, done.artifacts[0].version);
+  }
+});
 
 test('parallel lines keep disjoint work, reservations, summary and private QA inboxes separate', t => {
   const f = lineWork(t), { project, store, call, pm } = f;
@@ -570,6 +746,13 @@ for (const [confirmation, lines, design = false] of [[false, 1], [true, 1], [fal
   assert.equal(task().reviews.at(-1).reviewer.address, qa.address);
   assert.equal(f.run('--run', 'job').next, result.next);
   assert.equal(f.run('--stalls').state, confirmation ? 'waiting' : 'clear');
+  if (lines === 1 && !confirmation) {
+    const before = [task(), store.all('delivery'), store.all('issue')];
+    call(pm, 'expand-lines', expansion(f, 2));
+    assert.deepEqual([task(), store.all('delivery'), store.all('issue')], before);
+    assert.equal(f.run('--run', 'job').next, 'complete');
+    assert.equal(f.run('--stalls').state, 'clear');
+  }
   const changed = task();
   changed.reviews.at(-1).reviewer.session_id = randomUUID();
   store.put('task', 'job', changed);
@@ -630,7 +813,7 @@ test('only the controller can allocate a user grant and adopt verified reports, 
   request('design', designer, fields);
   request('code', dev, { task_id: 'dev', run_id: work.current_run_id });
   await assert.rejects(execute(input('design')), /research_busy/);
-  for (const command of ['research-budget','research-start','research-settle','add-designer'])
+  for (const command of ['research-budget','research-start','research-settle','add-designer','expand-lines'])
     await assert.rejects(execute({ source: 'herdr:user-budget' }, pm, command), /host_only/);
   assert.ok(!existsSync(join(f.state, 'research')));
   assert.equal(f.grant().max_parallel, 2);

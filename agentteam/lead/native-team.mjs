@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { check, root } from './install.mjs';
 import { hc, projectFor, receive, save, seatCommand } from './project.mjs';
 const { default: registerRuntime } = await import(join(root, 'task-runtime/omp-extension.mjs'));
-const { fixedSeats, seatKey, TaskStore } = await import(join(root, 'task-runtime/store.mjs'));
+const { fixedSeats, seatKey, sameIdentity, TaskStore } = await import(join(root, 'task-runtime/store.mjs'));
+const { CoreHost } = await import(join(root, 'task-runtime/hosts.mjs'));
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const ctx = projectFor(process.cwd());
@@ -23,7 +24,7 @@ function run(cmd, args, options) {
 }
 
 function runtime(command, fields) {
-  return run('node', [join(dir, 'task-runtime/cli.mjs'), command, '--db', db], {
+  return run('node', [join(root, 'task-runtime/cli.mjs'), command, '--db', db], {
     input: JSON.stringify({ project_id, operation_id: randomUUID(), ...fields }),
   });
 }
@@ -31,10 +32,10 @@ function runtime(command, fields) {
 function registry(args, beforeBinding = false) {
   const env = { ...process.env };
   if (beforeBinding) delete env.HERDR_TASK_DB;
-  return run('python3', [join(dir, 'scripts/team_registry.py'), ...args], { env });
+  return run('python3', [join(root, 'scripts/team_registry.py'), ...args], { env });
 }
 
-async function seat(session_id, role, terminal, pid, parent, request) {
+async function seat(session_id, role, terminal, pid, parent, request, launchId) {
   const core_id = hc('server', 'status').core.id;
   let current = hc('get', terminal);
   const pending = () => current.state === 'live' && (!current.foreground || !current.status?.app)
@@ -54,6 +55,7 @@ async function seat(session_id, role, terminal, pid, parent, request) {
   check(current.state === 'live' && current.address === terminal && current.status?.app === 'omp'
     && current.foreground?.pid === pid && current.foreground.cwd === repo && (current.parent ?? null) === parent
     && request.repo === repo && core_id === request.core, '前台进程、仓库或父级不一致。');
+  if (launchId) check(current.labels?.['agentteam.launch'] === launchId, '子成员与原启动凭据不一致。');
   const args = current.foreground.argv, index = args.indexOf(request.revision && !request.change ? '--resume' : '--session-id');
   check(index >= 0 && session_id && args[index + 1] === session_id, '原生会话与启动记录不一致。');
   if (role === 'pm') check(request.session === session_id && current.labels['agentteam.controller'] === request.operation_id
@@ -65,15 +67,72 @@ async function seat(session_id, role, terminal, pid, parent, request) {
 function startMember(slot, old, file, partial, newSession) {
   const session = old?.session_id ?? newSession ?? randomUUID(), key = seatKey(slot);
   const args = seatCommand(ctx, dir, slot, session, address, file);
+  const expanding = newSession && slot.line;
   const ticket = registry(['prepare', '--role', key, '--harness', 'omp', '--retention', 'keep',
-    ...(partial && old ? ['--resume', old.address] : [])], !partial);
+    ...(expanding ? ['--expansion', session] : []), ...(partial && old ? ['--resume', old.address] : [])], !partial);
+  if (expanding && ticket.action === 'launched') return { ...ticket, session, slot, key };
   check(ticket.action === 'create', '已有成员或待核回执，保留原单。');
   const result = registry(['launch', '--launch', ticket.launch, '--role', key, '--cwd', repo, '--', ...args], !partial);
   check(result.action === 'launched' && result.launch === ticket.launch, '启动回执不匹配。');
   return { ...result, session, slot, key, old };
 }
 
+async function expandLines(parent, request) {
+  const { change, lines, partial, operation_id } = request;
+  const slots = fixedSeats(lines).filter(slot => slot.line > change.from);
+  const sessions = slots.map(slot => change.sessions[seatKey(slot)]);
+  check(partial?.pid === process.pid && sameIdentity(parent, partial.parent) && request.session === parent.session_id
+    && Number.isInteger(change.from) && change.from >= 1 && slots.length && sessions.every(s => /^[a-f0-9-]{36}$/.test(s))
+    && new Set(sessions).size === slots.length, '扩线席位或主控授权不匹配。');
+  const store = TaskStore.openExisting(db), host = new CoreHost(store);
+  try {
+    const project = store.get('project', project_id);
+    const committed = project.lines === lines && project.revision === request.revision + 1;
+    check(project.repo === repo && sameIdentity(project.parent, parent) && project.control_epoch === request.epoch
+      && !project.enabled && !project.paused && !!project.designer === request.designer
+      && (committed || project.revision === request.revision && (project.lines ?? 1) === change.from)
+      && partial.members.length === project.members.length - (committed ? slots.length : 0)
+      && partial.members.every(old => project.members.some(m => sameIdentity(old, m) && m.role === old.role && (m.line ?? 1) === (old.line ?? 1))),
+      '扩线期间原项目、成员或控制权已变化。');
+    store.approvalBinding(project, parent, { native_pid: process.pid, native_session_id: parent.session_id });
+    const verifyOriginals = () => Promise.all(partial.members.map(async member => {
+      const observed = await host.inspect(member, project);
+      check(observed.valid && observed.terminal_valid && observed.transport === 'native' && observed.source.address === member.address,
+        '原成员在线身份已变化。');
+    }));
+    if (!committed) store.checkExpansion(project, lines);
+    await verifyOriginals();
+    // After commit, only complete the original admissions. Never reserve another terminal.
+    const saved = committed && store.db.prepare('SELECT result FROM operations WHERE id=?').get(operation_id);
+    const launches = saved && JSON.parse(saved.result).launches;
+    const children = slots.map((slot, index) => {
+      const session = sessions[index];
+      if (!committed) return startMember(slot, null, null, partial, session);
+      const key = seatKey(slot), member = project.members.find(m => seatKey(m) === key);
+      check(launches?.[index] && member?.session_id === session, '原扩线登记凭据不完整。');
+      return { key, slot, session, launch: launches[index], address: member.address, created_ms: member.created_ms };
+    });
+    const starts = await Promise.all(children.map(child => receive(join(state, `${child.session}.start`))));
+    const additions = [];
+    for (const [index, child] of children.entries()) {
+      const hello = starts[index];
+      check(hello.key === child.key && hello.session === child.session && hello.address === child.address,
+        '扩线成员启动回执不匹配。');
+      const member = await seat(child.session, child.slot.role, child.address, hello.pid, parent.address, request, child.launch);
+      member.line = child.slot.line;
+      check(member.created_ms === child.created_ms, '扩线成员实例已更换。');
+      additions.push({ member, launch: child.launch });
+    }
+    await verifyOriginals();
+    store.execute('expand-lines', { project_id, actor: parent, control_epoch: request.epoch, expected_revision: request.revision,
+      operation_id, source: 'herdr:verified-expansion', lines, additions, native_pid: process.pid, native_session_id: parent.session_id });
+    for (const child of children) save(join(state, `${child.session}.admitted`), child.address);
+    return children;
+  } finally { store.close(); }
+}
+
 async function provision(parent, request, sessionFile) {
+  if (request.change?.kind === 'expand-lines') return expandLines(parent, request);
   const receipt = await receive(join(state, `${request.operation_id}.receipt`));
   const { partial } = request;
   if (!partial) check(receipt.address === address && (receipt.created_ms == null || receipt.created_ms === parent.created_ms)
@@ -148,9 +207,9 @@ async function finish(request, children) {
     check(await receive(join(state, `${child.session}.bound`)) === child.address, '成员未登记。');
     registry(['upsert', child.address, '--role', child.key, '--launch', child.launch]);
   }
-  for (const child of children) for (const suffix of ['start', 'admitted', 'bound']) unlinkSync(join(state, `${child.session}.${suffix}`));
   unlinkSync(launch);
   save(join(state, `${request.operation_id}.result`), { ok: true });
+  for (const child of children) for (const suffix of ['start', 'admitted', 'bound']) unlinkSync(join(state, `${child.session}.${suffix}`));
 }
 
 export default function nativeTeam(pi) {
@@ -160,7 +219,7 @@ export default function nativeTeam(pi) {
   check(fixedSeats(request.lines, request.designer).some(s => s.role === role && s.line === line), '席位不在本次编制内。');
   check(/^[a-f0-9-]{36}$/.test(request.operation_id) && request.repo === repo && !!request.revision === existsSync(db), '项目启动阶段不匹配。');
   process.env.HERDR_TASK_DB = db;
-  let admitted = false, session, children;
+  let admitted = false, administering = false, session, children;
   // Guard every lifecycle hook. A failed bootstrap must not let the normal CLI create an empty database.
   pi.on('session_start', async (_event, host) => {
     await pi.setActiveTools([]);
@@ -178,8 +237,11 @@ export default function nativeTeam(pi) {
         'OMP 未保存当前原生会话，已停止登记。');
       if (role === 'pm') children = await provision(member, request, file);
       else {
+        // A verified expansion child remains tool-less while its original controller reconciles the other ticket.
+        const expanding = request.change?.kind === 'expand-lines';
+        if (expanding) check(request.change.sessions[seatKey({role, line})] === session, '扩线会话不匹配。');
         save(join(state, `${session}.start`), { address, session, key: seatKey({role, line}), pid: process.pid, file });
-        check(await receive(join(state, `${session}.admitted`)) === address, '未收到本人登记回执。');
+        check(await receive(join(state, `${session}.admitted`), expanding ? 0 : undefined) === address, '未收到本人登记回执。');
       }
       admitted = true;
     } catch (error) {
@@ -188,13 +250,14 @@ export default function nativeTeam(pi) {
     }
   });
   if (role === 'pm') for (const name of ['agentteam-recover', 'agentteam-admin']) pi.registerCommand(name, {
-    description: name === 'agentteam-admin' ? '执行用户入口登记的一次专业席位或额度授权' : '按原会话接续已退出的成员',
+    description: name === 'agentteam-admin' ? '执行用户入口登记的扩线、专业席位或额度授权' : '按原会话接续已退出的成员',
     async handler(id, host) {
       const next = JSON.parse(readFileSync(launch, 'utf8'));
-      check(admitted && host.isIdle() && host.sessionManager.getSessionId() === session && next.partial
+      check(admitted && !administering && host.isIdle() && host.sessionManager.getSessionId() === session && next.partial
         && (name === 'agentteam-admin') === !!next.change
         && next.repo === repo && next.core === request.core && next.operation_id === id && /^[a-f0-9-]{36}$/.test(id), '接续请求与本机主控不符。');
       try {
+        administering = true;
         const parent = await seat(session, role, address, process.pid, null, request);
         await finish(next, await provision(parent, next));
       } catch (error) {
@@ -204,7 +267,7 @@ export default function nativeTeam(pi) {
         }
         save(join(state, `${id}.result`), { ok: false });
         throw error;
-      }
+      } finally { administering = false; }
     },
   });
   const guarded = Object.create(pi);

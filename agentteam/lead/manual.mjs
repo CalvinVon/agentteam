@@ -130,7 +130,7 @@ function waitForChange(database, until, changed, busy, dataVersion) {
 export async function manual(action, id, goal, requestedLine, design = false) {
   check((action === '--stalls' || id && taskId.test(id)) && !process.env.AGENTTEAM_SEAT, '请从项目用户入口使用稳定的任务号。');
   const ctx = projectFor();
-  return followTask(ctx, projectContext(ctx), action, id, goal, requestedLine, design);
+  return followTask(ctx, projectContext(ctx, goal === undefined), action, id, goal, requestedLine, design);
 }
 
 async function followTask(ctx, view, action, id, goal, requestedLine, design = false) {
@@ -163,7 +163,7 @@ async function followTask(ctx, view, action, id, goal, requestedLine, design = f
     const summary = () => {
       const t = task(), run = t?.runs.at(-1), review = t?.reviews.at(-1);
       if (research) return { topic: id };
-      return { task_id: id, ...(t?.design || design ? { design: true } : {}), ...(project.lines ? { line: t?.line ?? requestedLine } : {}), state: t?.state ?? 'not_created', revision: t?.revision, approval_pending: !!pending(),
+      return { task_id: id, ...(t?.design || design ? { design: true } : {}), ...(project.lines ? { line: t ? t.line ?? 1 : requestedLine } : {}), state: t?.state ?? 'not_created', revision: t?.revision, approval_pending: !!pending(),
         run: run && { role: run.member.role, purpose: run.purpose, state: run.state }, version: t?.artifacts.at(-1)?.version,
         review: review && { version: review.version, result: review.result }, confirmation_required: t?.notify_parent_result === true,
         open_review_defects: t?.state === 'done' ? defects().length : undefined };
@@ -174,6 +174,10 @@ async function followTask(ctx, view, action, id, goal, requestedLine, design = f
     const original = noticePath('goal');
     if (!research && (project.lines || project.designer) && existsSync(original)) {
       const prior = JSON.parse(readFileSync(original, 'utf8'));
+      if (project.lines && prior.line === undefined) {
+        const legacy = task();
+        if (legacy && legacy.line === undefined) prior.line = 1;
+      }
       check(prior.id === id && prior.phase === 'goal' && (!project.lines || Number.isInteger(prior.line) && prior.line >= 1 && prior.line <= project.lines)
         && (requestedLine === undefined || requestedLine === (prior.line ?? 1)) && (goal === undefined || design === !!prior.design),
         '原建单通知的业务线不一致或职责已变，保留原任务。');
@@ -195,7 +199,7 @@ async function followTask(ctx, view, action, id, goal, requestedLine, design = f
       if (controlsChanged()) return stop('control_changed');
       const t = task(), last = t?.runs.at(-1), approval = pending();
       // A new goal never authorizes proceeding with a pre-existing task under the same ID.
-      if (t && (project.lines && requestedLine !== undefined && t.line !== requestedLine
+      if (t && (project.lines && requestedLine !== undefined && (t.line ?? 1) !== requestedLine
         || existsSync(original) && !!t.design !== design)) return { ...summary(), next: 'reconcile' };
       if (goal !== undefined && t) return stop('inspect');
       if (t?.state === 'cancelled') return stop('cancelled');
@@ -263,7 +267,7 @@ async function followTask(ctx, view, action, id, goal, requestedLine, design = f
     async function notify(t, approval, closing, phase, stamp) {
       const last = t?.runs.at(-1);
       let member = project.parent, message;
-      const key = `项目 ${ctx.project_id}，${research ? '课题' : '任务'} ${id}，控制代次 ${project.control_epoch}。${project.lines && !research ? `第 ${t?.line ?? requestedLine} 线，` : ''}禁止另开线程或转派`;
+      const key = `项目 ${ctx.project_id}，${research ? '课题' : '任务'} ${id}，控制代次 ${project.control_epoch}。${project.lines && !research ? `第 ${t ? t.line ?? 1 : requestedLine} 线，` : ''}禁止另开线程或转派`;
       if (research) {
         message = `${key}。仅总监用 task_runtime show {"research":true} 查范围和额度，按用户目标用 research-request 登记 topic、question、expected_revision:0、control_epoch。`
           + `核实范围后 research-run 带 topic、expected_revision、budget_revision（额度 revision）、control_epoch、sources（批准的资料编号数组）、tokens、seconds、cost_minor（美分）。`

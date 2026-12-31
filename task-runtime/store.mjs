@@ -1081,6 +1081,22 @@ export class TaskStore {
     requireThat(member, 'identity', 'member/session not bound to project');
     return member;
   }
+  checkExpansion(p, lines) {
+    requireThat(validFixedRoster(p) && !p.enabled && !p.paused && !p.file_access && !p.member_holds?.length
+      && Number.isInteger(lines) && lines > (p.lines ?? 1) && lines <= 5, 'fixed_team');
+    for (const member of p.members) {
+      const binding = this.get('native', `${p.project_id}:${member.address}`);
+      requireThat(binding?.connected && sameIdentity(binding.member, member) && seatKey(binding.member) === seatKey(member)
+        && !binding.pending_settlement && !this.rpcBinding(p, member), 'native_identity');
+    }
+    const pending = (kind, match) => this.all(kind).some(row => row.project_id === p.project_id && match(row));
+    requireThat(!pending('task', t => !terminal(t) || t.runs.some(r => ['running', 'unknown', 'cancel_requested'].includes(r.state)
+        || this.unsettledReason(r)) || this.rpcResourceHold(t.task_id) || this.hasPendingRpcTool(t.task_id))
+      && !pending('reservation', r => r.active)
+      && !pending('delivery', d => !['fulfilled', 'superseded'].includes(d.state))
+      && !pending('input-approval', a => a.state === 'pending' && a.expires_at > Date.now())
+      && !this.get('research-budget', p.project_id)?.active, 'expansion_busy', '请先核清在途任务、审批、资源占用和未结交接。');
+  }
   participants(project) {
     const addresses = new Set([project.parent.address]);
     for (const task of this.all('task').filter(t => t.project_id === project.project_id && !terminal(t))) {
@@ -1568,6 +1584,31 @@ export class TaskStore {
       // Only the existing same-session recovery proofs may move a seat to a new terminal.
       requireThat(command !== 'enable' && command !== 'activate' && (command !== 'rebind' || i.scope === 'member'),
         'fixed_team', 'Fixed seats require manual dispatch and original-session recovery');
+      if (command === 'expand-lines') {
+        this.approvalBinding(p, actor, i);
+        requireThat(sameIdentity(actor, p.parent) && i.source === 'herdr:verified-expansion' && p.revision === i.expected_revision, 'fixed_team');
+        this.checkExpansion(p, i.lines);
+        const slots = fixedSeats(i.lines).filter(s => s.line > (p.lines ?? 1));
+        requireThat(Array.isArray(i.additions) && i.additions.length === slots.length
+          && new Set(i.additions.map(a => a.launch)).size === slots.length && slots.every((slot, index) => {
+            const { member, launch } = i.additions[index];
+            return text(launch) && member?.role === slot.role && member.line === slot.line && text(member.address)
+              && text(member.session_id) && Number.isSafeInteger(member.created_ms) && !this.get('native', `${p.project_id}:${member.address}`);
+          }), 'fixed_team');
+        // Number only the current roster and binding. Signed runs, task revisions and handoffs stay byte-for-byte intact.
+        if (!p.lines) for (const m of p.members) {
+          if (!['developer', 'tester'].includes(m.role)) continue;
+          m.line = 1;
+          const key = `${p.project_id}:${m.address}`;
+          this.put('native', key, { ...this.get('native', key), member: m });
+        }
+        p.lines = i.lines;
+        p.members.push(...i.additions.map(a => a.member));
+        requireThat(validFixedRoster(p), 'fixed_team');
+        p.revision++;
+        this.put('project', p.project_id, p); this.event(command, i, null, p);
+        return { revision: p.revision, lines: p.lines, launches: i.additions.map(a => a.launch) };
+      }
       if (command === 'add-designer') {
         const m = i.member;
         this.approvalBinding(p, actor, i);

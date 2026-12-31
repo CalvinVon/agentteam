@@ -155,10 +155,10 @@ def receipt_parent_matches(value, parent, parent_info):
     return False
 
 
-def check_fixed_seat(live, role, resuming):
+def check_fixed_seat(live, role, resuming, expansion=None):
     seat = os.environ.get("AGENTTEAM_SEAT")
     controller = (live.get("labels") or {}).get("agentteam.controller")
-    if not seat and not controller:
+    if not seat and not controller and not expansion:
         return
     lines = (live.get("labels") or {}).get("agentteam.lines", "1")
     if lines not in ("1", "2", "3", "4", "5"):
@@ -166,6 +166,24 @@ def check_fixed_seat(live, role, resuming):
     roles = ("developer", "tester")
     slots = roles if lines == "1" else {f"{r}:{n}" for r in roles for n in range(1, int(lines) + 1)}
     bound = os.environ.get("HERDR_TASK_DB")
+    if expansion or (bound and resuming and role not in slots and role != "designer"):
+        if seat != "pm" or not controller or not bound or live["labels"].get("agentteam.expand") != "1":
+            raise RegistryError("fixed team: expansion requires the original controller")
+        request = json.loads(Path(bound).with_name("launch.json").read_text())
+        original = request.get("partial") or {}
+        change = request.get("change") or {}
+        target = request.get("lines")
+        if ((original.get("parent") or {}).get("address") == live["address"]
+                and original.get("pid") == live["foreground"]["pid"] and request.get("repo") == live["foreground"]["cwd"]
+                and isinstance(target, int) and int(lines) <= target <= 5):
+            if resuming and not change and request["files"].get(role) and role in {
+                    f"{r}:{n}" for r in roles for n in range(1, target + 1)}:
+                return
+            if (not resuming and expansion and change.get("kind") == "expand-lines"
+                    and int(lines) <= change["from"] < target and change["sessions"].get(role) == expansion
+                    and role in {f"{r}:{n}" for r in roles for n in range(change["from"] + 1, target + 1)}):
+                return
+        raise RegistryError("fixed team: seat outside the authorized line change")
     if role == "designer" and seat == "pm" and controller:
         if not bound and live["labels"].get("agentteam.designer") == "1":
             return
@@ -186,7 +204,13 @@ def launch(path, records, parent, args):
     pending = next((r for r in records if r.get("launch") == args.launch and r.get("phase") == "pending"), None)
     if not pending or not matches(pending, fields) or pending.get("role") != args.role:
         raise RegistryError("launch does not match original request")
-    check_fixed_seat(live, args.role, pending.get("resumes"))
+    expansion = pending.get("session_id") if not pending.get("resumes") else None
+    check_fixed_seat(live, args.role, pending.get("resumes"), expansion)
+    if expansion:
+        session = args.program.index("--session-id") + 1 if args.program.count("--session-id") == 1 else None
+        if (not session or session >= len(args.program) or args.program[session] != expansion
+                or "--resume" in args.program or args.cwd != live["foreground"]["cwd"]):
+            raise RegistryError("fixed team: expansion session mismatch")
     if pending.get("launch_state"):
         raise RegistryError("launch already has a recorded result")
     if args.retention and args.retention != pending.get("retention"):
@@ -231,7 +255,11 @@ def launch(path, records, parent, args):
     # Keep the original ticket and host receipt recoverable even if the first observation fails.
     pending.update(launch_state="unknown", launch_receipt=receipt)
     save(path, records)
-    identity = receipt_identity(receipt)
+    return confirm_launch(path, records, parent, live, fields, pending, bound)
+
+
+def confirm_launch(path, records, parent, live, fields, pending, bound):
+    identity = receipt_identity(pending["launch_receipt"])
     if not identity:
         raise RegistryError("hc run receipt lacks child identity")
     if identity.get("core_id") not in (None, path.parent.name) or not receipt_parent_matches(identity.get("parent"), parent, live):
@@ -253,7 +281,7 @@ def launch(path, records, parent, args):
                                    "address": info["address"], "created_ms": info["created_ms"]},
                    address=info["address"], created_ms=info["created_ms"])
     save(path, records)
-    return {"action": "launched", "launch": args.launch, "address": info["address"], "created_ms": info["created_ms"]}
+    return {"action": "launched", "launch": pending["launch"], "address": info["address"], "created_ms": info["created_ms"]}
 
 
 def runtime(path, parent, child=None):
@@ -281,6 +309,9 @@ def decision(path, parent, record, info):
     except RegistryError:
         return "reconcile"
     state = facts.pop("availability")
+    if record["role"] in ("developer", "tester") and facts.get("role") == record["role"] + ":1":
+        # Keep the signed launch role intact when checking a first seat registered before expansion.
+        facts["role"] = record["role"]
     if (not matches(record, facts) or state == "reconcile" or record.get("harness") != info["status"]["app"]
             or record.get("cwd") != info["foreground"]["cwd"]):
         return "reconcile"
@@ -294,10 +325,31 @@ def prepare(path, records, parent, args):
     candidate = None
     waiting = False
     previous = None
+    if args.expansion:
+        check_fixed_seat(live, args.role, None, args.expansion)
+        if args.resume or args.retention != "keep" or args.harness != "omp":
+            raise RegistryError("fixed team: invalid expansion request")
+        expansion_fields = {**fields, **runtime(path, live), "session_id": args.expansion}
     for record in records:
-        if record.get("project_id") != fields["project_id"] or record["role"] != args.role or record.get("phase") in ("released", "superseded"):
+        # The original first pair was registered before the project had numbered lines.
+        first = (args.resume and record["address"] == args.resume and record["role"] in ("developer", "tester")
+                 and args.role == record["role"] + ":1")
+        if record.get("project_id") != fields["project_id"] or (record["role"] != args.role and not first) or record.get("phase") in ("released", "superseded"):
             continue
         ref = {"launch": record.get("launch"), "address": record.get("address")}
+        if args.expansion:
+            if (not matches(record, expansion_fields) or record.get("parent_pid") != live["foreground"]["pid"]
+                    or record.get("creator") != parent or not record.get("launch")):
+                return {"action": "reconcile", **ref}
+            if record["phase"] == "pending" and not record.get("launch_state"):
+                return {"action": "create", **ref}
+            if record["phase"] == "pending" and record.get("launch_state") == "unknown" and receipt_identity(record.get("launch_receipt")):
+                return confirm_launch(path, records, parent, live, fields, record, True)
+            if record.get("launch_state") == "returned" and record["phase"] in ("pending", "bound"):
+                info, reason = inspect(record["address"], parent, record["created_ms"])
+                if not reason and target_matches(info, record):
+                    return {"action": "launched", **ref, "created_ms": record["created_ms"]}
+            return {"action": "reconcile", **ref}
         if not matches(record, fields) or record.get("phase") != "bound":
             return {"action": "reconcile", **ref}
         info, reason = inspect(record["address"], parent, record["created_ms"])
@@ -310,7 +362,7 @@ def prepare(path, records, parent, args):
                     or record.get("retention") != "keep" or args.retention != "keep"
                     or not matches(identity, {"core_id": path.parent.name, "address": args.resume, "parent": parent,
                                               "created_ms": record["created_ms"], "project_id": fields["project_id"]})
-                    or not matches(record, runtime(path, live, info))):
+                    or not matches({**record, "role": args.role}, runtime(path, live, info))):
                 return {"action": "reconcile", **ref}
             previous = record
             continue
@@ -330,9 +382,14 @@ def prepare(path, records, parent, args):
         return {"action": "reuse", **candidate}
     if waiting:
         return {"action": "wait"}
-    check_fixed_seat(live, args.role, previous)
-    if os.environ.get("HERDR_TASK_DB"):
-        fields.update(runtime(path, live))
+    if args.expansion:
+        if Path(os.environ["HERDR_TASK_DB"]).with_name(args.expansion + ".start").exists():
+            return {"action": "reconcile"}
+        fields = expansion_fields
+    else:
+        check_fixed_seat(live, args.role, previous)
+        if os.environ.get("HERDR_TASK_DB"):
+            fields.update(runtime(path, live))
     launch = uuid.uuid4().hex
     labels = {"herdr.space": fields["space"], "agentteam.launch": launch}
     if fields["tab"]:
@@ -448,6 +505,7 @@ def main():
     reserve = commands.add_parser("prepare")
     reserve.add_argument("--harness")
     reserve.add_argument("--resume", metavar="FINISHED_ADDRESS")
+    reserve.add_argument("--expansion", metavar="AUTHORIZED_SESSION")
     for command in (reserve, upsert):
         command.add_argument("--role", required=True)
         for flag in ("model", "permissions", "tools"):

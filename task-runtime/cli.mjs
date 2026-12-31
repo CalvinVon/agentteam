@@ -47,7 +47,7 @@ try {
     process.exit(result.status === 'accepted' ? 0 : 1);
   }
   const input = JSON.parse(bytes.toString('utf8'));
-  requireThat(command !== 'add-designer' && (!command.startsWith('research-')
+  requireThat(!['add-designer', 'expand-lines'].includes(command) && (!command.startsWith('research-')
     || ['research-request', 'research-run', 'research-review'].includes(command)), 'host_only');
   // CLI 未登记生产域提供方；在打开控制库或业务目标前关闭文件读写和首链绑定。
   requireThat(!['file-read', 'file-write'].includes(command) && !(command === 'init' && input.file_access !== undefined), 'file_scope_unavailable');

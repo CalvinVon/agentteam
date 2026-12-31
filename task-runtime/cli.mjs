@@ -22,6 +22,7 @@ if (!command || command === '--help') {
   console.log('M38 合同：create 自动写 schema_version=1 正文；contract 可声明 inputs[{from,input,output_key,required_stage}]、outputs[{key,requirements}]、capabilities[{name,version}]、read_scope/write_scope。parent 在 disabled、ready 且无在途效果时 replan，支持 goal/acceptance/resources/contract/source；语义变化提升合同版本。deliver 对批准范围内的本地 artifact 原始字节算 SHA-256，可用 sha256 约束期望值；无可核字节不满足图。show 支持 task_id+run_id、task_id+delivery_id、task_id+output_key+version，旧缺证记录标 legacy_incomplete。');
   console.log('Decisions: decision-submit stores an unverified user-source fact; decision-consume requires bound parent, verified source evidence and project revision, applies constraints/conditions. exception-list returns deduplicated open parent exceptions.');
   console.log('Task assignment: create accepts responsible (stable technical owner) and owner (actual executor); parent assign changes responsible/executor only before work starts, preserving assignment history.');
+  console.log('review-read-grant 仅当前 parent 可用。传 task_id、expected_revision、control_epoch、version、issue_id、issue_revision、paths（仓库相对单文件数组）。原 QA 按返回的 delivery_id 重新申请输入审批并主动领取。仅 task_check 可增读，原合同及写权限不变。');
   console.log('Local member rebind: rebind scope=member preserves epoch/switches and unrelated queued deliveries. Current parent supplies one same-session non-parent replacements mapping and member_pid/member_session_file; CLI verifies old finished endpoint and resumed native session. New endpoint requires session_start; unknown effects are not replayed.');
   console.log('Wait result binding: wait may include result:{task_id,run_id} for a same-project provider work run; condition stays manual. Provider satisfy uses the exact version and committed artifact as evidence, checking stored provenance even when the result arrived first. Without result, legacy manual evidence remains supported.');
   console.log('Native input approval: input-await takes task_id, expected_revision, control_epoch, timeout_ms and optional delivery_id. Parent show with pending_input_approvals lists current batches. Parent input-approve requires approval_id and fresh project-wide inputs/pending audit IDs. Claim with the returned approval_id and revision.');
@@ -84,12 +85,17 @@ try {
     const member = project?.members.find(m => m.address === process.env.HC_TERMINAL_ID && m.session_id === input.native_session_id);
     requireThat(member, 'native_identity', 'native session is not bound to this project');
     input.actor = member;
-    if (['native', 'gate', 'issue-observe', 'decision-submit', 'decision-consume'].includes(command)) input.control_epoch = project.control_epoch;
+    if ((command === 'issue-create' || command === 'issue-observe' && input.observation_kind === 'structured_failure' && input.task_id) && input.type === 'blocker'
+      && member.harness === 'omp' && member.role === 'pm' && sameIdentity(member, project.parent) && input.run_id == null) {
+      requireThat(input.native_pid === process.ppid, 'native_identity');
+      if (input.control_epoch === undefined) input.control_epoch = project.control_epoch;
+    } else if (['native', 'gate', 'issue-observe', 'decision-submit', 'decision-consume'].includes(command)) input.control_epoch = project.control_epoch;
   }
   // 交付时尚不知道 tester 会不会主动领取，先核普通停用项目的 OMP 作者与评审调用。
   const ordinary = project?.mode === 'live' && !project.enabled && !project.file_access && input.actor?.harness === 'omp'
     && ['claim', 'deliver', 'coordinate', 'redeliver'].includes(command) && !store.rpcBinding(project, input.actor) ? store.get('task', input.task_id ?? '') : null;
-  const directOMP = pullCall || command.startsWith('research-') || Object.hasOwn(input, 'research') || ordinary && ordinary.project_id === project.project_id
+  const directOMP = pullCall || command === 'review-read-grant' && project?.mode === 'live'
+    || command.startsWith('research-') || Object.hasOwn(input, 'research') || ordinary && ordinary.project_id === project.project_id
     && (['claim', 'deliver'].includes(command) && ['ready', 'active', 'review'].includes(ordinary.state)
       || ordinary.state === 'needs_coordination' && ordinary.reconciliation?.reason === 'tool_scope')
     && project.members.some(m => m.address === ordinary.reviewer && m.harness === 'omp');
@@ -105,7 +111,10 @@ try {
     const managed = store.get('rpc-binding', `${project.project_id}:${input.actor.address}`)?.connected === true;
     const expectedCwd = input.actor.address === project.parent.address ? project.parent.cwd ?? project.repo : project.repo;
     requireThat(server.core.id === input.actor.core_id && live.created_ms === input.actor.created_ms && (managed || ['rpc-bind','init'].includes(command) || live.status?.app === input.actor.harness) && live.foreground?.cwd === expectedCwd, 'identity', 'live caller binding mismatch');
-    requireThat(input.actor.address === project.parent.address || live.parent === project.parent.address, 'identity', 'parent mismatch');
+    if (input.actor.address !== project.parent.address && live.parent !== project.parent.address) {
+      const observed = await host.inspect(store.member(project, input.actor), project);
+      requireThat(!managed && observed.valid && observed.terminal_valid && observed.transport === 'native', 'identity', 'parent mismatch');
+    }
     if (command === 'rpc-bind') requireThat(live.foreground?.pid === input.relay_pid, 'native_identity', 'RPC relay is not the terminal foreground process');
     if (input.rpc_pid !== undefined && ['gate', 'rpc-observe'].includes(command)) {
       const binding = store.rpcBinding(project, input.actor);

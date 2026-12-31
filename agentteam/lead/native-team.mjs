@@ -148,7 +148,7 @@ async function provision(parent, request, sessionFile) {
     project = { ...current, members: partial.members, parent: partial.parent };
   } else if (request.revision) {
     check(sessionFile === request.files.pm, '原生主控文件不匹配。');
-    project = runtime('restore-parent', { native_session_id: parent.session_id, native_pid: process.pid, session_file: sessionFile,
+    project = runtime('restore-parent', { native_session_id: parent.session_id, native_pid: process.pid, session_file: sessionFile, retain: request.retain,
       operation_id: request.operation_id, expected_revision: request.revision, control_epoch: request.epoch, source: 'herdr:verified-omp-resume' });
   } else check(!existsSync(db), '项目库已存在，拒绝覆盖。');
   if (request.change) {
@@ -168,8 +168,13 @@ async function provision(parent, request, sessionFile) {
   const slots = fixedSeats(request.lines, request.designer).slice(1);
   if (project) check((project.lines ?? 1) === request.lines && slots.every(slot => request.change && slot.role === 'designer'
     || project.members.some(m => seatKey(m) === seatKey(slot))), '恢复编制与原项目不一致。');
-  const children = slots.filter(slot => request.change ? slot.role === 'designer' : !partial || request.files[seatKey(slot)])
-    .map(slot => startMember(slot, project?.members.find(m => seatKey(m) === seatKey(slot)), request.files[seatKey(slot)], partial, request.change?.session));
+  const children = slots.filter(slot => request.change ? slot.role === 'designer' : !project || request.files[seatKey(slot)])
+    .map(slot => {
+      const old = project?.members.find(m => seatKey(m) === seatKey(slot));
+      // Retained seats have no launch ticket in the new controller's registry.
+      const inherited = partial && old && request.inherited?.includes(old.address);
+      return startMember(slot, old, request.files[seatKey(slot)], partial && !inherited, request.change?.session);
+    });
   const members = [];
   for (const child of children) {
     const hello = await receive(join(state, `${child.session}.start`));
@@ -195,7 +200,7 @@ async function provision(parent, request, sessionFile) {
     }
     members.push(member);
   }
-  check(children.length && new Set((project?.members ?? [parent, ...members]).map(m => m.session_id)).size === slots.length + 1, '成员会话重复。');
+  check((children.length || request.retain?.length) && new Set((project?.members ?? [parent, ...members]).map(m => m.session_id)).size === slots.length + 1, '成员会话重复。');
   if (!project) runtime('init', { actor: parent, parent, repo, team_id: project_id, lines: request.lines, designer: request.designer, members: [parent, ...members],
     mode: 'live', operation_id: request.operation_id, source: 'herdr:verified-omp-team', expected_revision: 0, control_epoch: 0 });
   for (const child of children) save(join(state, `${child.session}.admitted`), child.address);

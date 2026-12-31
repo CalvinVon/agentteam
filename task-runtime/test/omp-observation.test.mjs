@@ -75,6 +75,64 @@ print('verified', Path(__file__).name)`);
   assert.match((await check('tests/verify.py')).content[0].text, /active_run/);
 });
 
+test('idle PM can attach a gate refusal to one task without borrowing the developer run', async t => {
+  const f = adapter(t, true); await f.handlers.session_start({}, f.ctx);
+  f.create('other');
+  const before = f.s.get('task', 'task'), project = f.s.get('project', 'project');
+  const denied = f.handlers.tool_call({ toolName: 'read', toolCallId: 'pm-read', input: { path: 'private-path' } }, f.ctx);
+  assert.equal(denied.block, true); assert.match(denied.reason, /active_run/);
+  const invoke = (command, fields) => f.lifecycle.execute('report', { command, request: JSON.stringify(fields) }, null, null, f.ctx);
+  const [issue_id] = denied.reason.match(/auto:[a-f0-9-]+/);
+  const { issue: auto } = (await invoke('issue-show', { issue_id })).details;
+  assert.deepEqual(auto.task_ids, []);
+  const report = { issue_id: auto.issue_id, entry_id: 'pm-report', type: 'blocker', title: auto.title, body: 'Task needs read access',
+    task_id: 'task', observation_kind: 'structured_failure', attribution: 'unknown', source: auto.source,
+    source_identity: auto.source_identity, source_event_ref: auto.source_event_ref, source_problem_key: auto.source_problem_key };
+  for (const member of [f.dev, f.qa]) assert.throws(() => f.call('issue-observe', report, member), { code: 'role' });
+  assert.throws(() => f.call('issue-observe', { ...report, task_id: undefined }, f.qa), { code: 'role' });
+  assert.throws(() => f.call('issue-observe', { ...report, task_ids: ['other'] }, f.pm), { code: 'issue_task' });
+  assert.match((await invoke('issue-observe', { ...report, control_epoch: -1 })).content[0].text, /epoch_conflict/);
+  assert.match((await invoke('issue-observe', { ...report, source_identity: 'omp:other' })).content[0].text, /issue_source/);
+  assert.match((await invoke('issue-observe', { ...report, run_id: before.current_run_id })).content[0].text, /issue_source/);
+  const result = await invoke('issue-observe', report);
+  assert.ok(!result.isError, result.content[0].text);
+  assert.deepEqual(result.details.issue.task_ids, ['task']);
+  assert.equal(result.details.issue.issue_id, auto.issue_id);
+  assert.deepEqual((await invoke('issue-list', { task_id: 'task' })).details.issues.map(row => row.issue_id), [issue_id]);
+  const retry = await invoke('issue-observe', { ...report, entry_id: 'retry' });
+  assert.equal(retry.details.captured, false);
+  assert.deepEqual(retry.details.issue, result.details.issue);
+  for (const task_id of ['missing', 'other']) assert.equal((await invoke('issue-observe', { ...report, task_id })).isError, true);
+  assert.equal(f.s.all('issue').length, 1);
+  assert.equal(f.s.all('issue-source').length, 1);
+  assert.equal(f.s.all('issue-entry').filter(e => e.task_refs.length).length, 1);
+  assert.ok(f.s.all('issue-entry').every(e => e.run_id === null));
+  assert.doesNotMatch(JSON.stringify(f.s.all('issue-entry')), /private-path/);
+  assert.deepEqual(f.s.get('task', 'task'), before);
+  assert.deepEqual(f.s.get('project', 'project'), project);
+  assert.deepEqual(f.s.all('delivery'), []);
+});
+
+test('native PM can file a manual task blocker without a gate event or run and cannot override a stale epoch', async t => {
+  const f = adapter(t, true); await f.handlers.session_start({}, f.ctx);
+  const fields = { task_id: 'task', expected_revision: 0, issue_id: 'manual', entry_id: 'manual-report', type: 'blocker',
+    title: 'Access required', body: 'Read permission not granted', source: 'fixture:access',
+    source_identity: 'fixture:pm', source_event_ref: 'permission:1', source_problem_key: 'read' };
+  const invoke = extra => f.lifecycle.execute('manual', { command: 'issue-create', request: JSON.stringify({ ...fields, ...extra }) }, null, null, f.ctx);
+  const result = await invoke({ actor: f.dev, native_session_id: f.dev.session_id, project_id: 'wrong' });
+  assert.ok(!result.isError, result.content[0].text);
+  assert.deepEqual(result.details.reported_by, f.pm);
+  assert.deepEqual(result.details.task_ids, ['task']);
+  assert.match((await invoke({ control_epoch: -1 })).content[0].text, /epoch_conflict/);
+  assert.equal(f.s.all('issue').length, 1);
+  process.env.HERDR_TASK_TOOLS = 'read,glob,grep';
+  f.reload();
+  const denied = f.handlers.tool_call({ toolName: 'report_issue', toolCallId: 'external', input: { report: 'private-report' } }, f.ctx);
+  assert.equal(denied.block, true);
+  assert.match(denied.reason, /外部诊断未发送[\s\S]+issue-observe/);
+  assert.doesNotMatch(JSON.stringify([denied, f.s.all('issue-entry'), f.s.all('native-event')]), /private-report/);
+});
+
 test('native Lead and discussion queries keep the bound identity, and messages do not start a second run', async t => {
   const f = adapter(t, true); await f.handlers.session_start({}, f.ctx);
   const invoke = async (command, fields) => {

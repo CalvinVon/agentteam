@@ -6,7 +6,7 @@ import { digest } from '../store.mjs';
 import { normalizeBrief, displayBrief, briefDigest } from '../question-brief.mjs';
 import { inputJournalPath } from '../input-journal.mjs';
 import { dispatch } from '../runner.mjs';
-import { readFileSync, watch, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, watch, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFile, spawnSync } from 'node:child_process';
 import { basename, dirname, join } from 'node:path';
@@ -1603,7 +1603,7 @@ test('WIRING3 暂停和发送不明保全原通知，禁止确认或再发', asy
   }
 });
 
-async function nativeWiring(t, pull, fields = {}) {
+async function nativeWiring(t, pull, fields = {}, qaTools = 'read') {
   const f = fixture(t), dir = dirname(f.path), members = [f.pm, f.dev, f.qa];
   const env = { ...process.env };
   t.after(() => {
@@ -1618,13 +1618,14 @@ async function nativeWiring(t, pull, fields = {}) {
   }]));
   writeFileSync(join(dir, 'hc'), `#!${process.execPath}\nconst terminals = ${JSON.stringify(terminals)};\nconst args = process.argv.slice(2);\nif (args[0] === 'server' && args[1] === 'status') console.log(JSON.stringify({ core: { id: 'isolated' }, version: 'synthetic' }));\nelse if (args[0] === 'get' && terminals[args[1]]) console.log(JSON.stringify(terminals[args[1]]));\nelse process.exit(1);\n`, { mode: 0o700 });
   process.env.PATH = `${dir}:${dirname(process.execPath)}:/usr/bin:/bin`;
-  process.env.HERDR_TASK_DB = f.path; process.env.HERDR_TASK_PROJECT = 'project'; process.env.HERDR_TASK_TOOLS = 'read';
+  process.env.HERDR_TASK_DB = f.path; process.env.HERDR_TASK_PROJECT = 'project';
   const makeAdapter = async member => {
-    const handlers = new Map(); let lifecycle;
+    process.env.HERDR_TASK_TOOLS = member === f.qa ? qaTools : 'read';
+    const handlers = new Map(), tools = {};
     const ctx = { sessionManager: { getSessionId: () => member.session_id, getSessionFile: () => `${f.path}.${member.session_id}.jsonl` },
       ui: { notify: message => assert.fail(message) } };
-    taskRuntime({ on: (event, handler) => handlers.set(event, handler), setActiveTools: async () => {}, registerTool: tool => { lifecycle = tool; },
-      zod: { object: schema => schema, enum: values => values, string: () => ({ describe: value => value }) } });
+    taskRuntime({ on: (event, handler) => handlers.set(event, handler), setActiveTools: async () => {}, registerTool: tool => { tools[tool.name] = tool; },
+      zod: { object: schema => ({ ...schema, strict: () => schema }), enum: values => values, string: () => ({ describe: value => value }) } });
     const fire = (event, payload) => {
       process.env.HC_TERMINAL_ID = member.address;
       return handlers.get(event)(payload, ctx);
@@ -1632,7 +1633,7 @@ async function nativeWiring(t, pull, fields = {}) {
     await fire('session_start', {});
     const run = async (command, fields = {}) => {
       process.env.HC_TERMINAL_ID = member.address;
-      const result = await lifecycle.execute(command, { command, request: JSON.stringify({ ...fields,
+      const result = await tools.task_runtime.execute(command, { command, request: JSON.stringify({ ...fields,
         control_epoch: f.s.get('project', 'project').control_epoch }) }, null, null, ctx);
       assert.notEqual(result.isError, true, result.content[0].text);
       if (['claim', 'deliver', 'review'].includes(command)) {
@@ -1655,7 +1656,7 @@ async function nativeWiring(t, pull, fields = {}) {
       fire('input', { text, source: 'synthetic:host' });
       fire('before_agent_start', { reason: 'prompt', prompt: text });
     };
-    return { member, run, prompt, fire };
+    return { member, run, prompt, fire, tools, ctx };
   };
   const parent = await makeAdapter(f.pm), dev = await makeAdapter(f.dev), qa = await makeAdapter(f.qa);
   await parent.run('activate', { expected_revision: 1, source: 'synthetic:activate' });
@@ -1708,6 +1709,93 @@ async function nativeWiring(t, pull, fields = {}) {
   };
   return { f, dir, parent, dev, qa, initial, approveAndClaim };
 }
+
+test('OMP review-read-grant: p0 原 QA 重领 v5 后 task_check 仅增读四个文件', { skip: process.platform !== 'darwin', timeout: 90000 }, async t => {
+  const task_id = 'p0', entry = 'test/video-to-3d/initial_network.py';
+  const { f, dir, parent, dev, qa, initial, approveAndClaim } = await nativeWiring(t, true, {
+    task_id, resources: [dirname(entry)], contract: { capabilities: [{ name: 'python-test', version: '1' }] },
+  }, 'read,task_check');
+  assert.ok(parent.tools.task_runtime.parameters.command.includes('review-read-grant'));
+  // 合成依赖与测试入口分目录。授权的 .py 也只能作为数据读取。
+  const paths = ['inputs/network.py', 'inputs/nodes.json', 'inputs/edges.json', 'inputs/样本 4.txt'];
+  mkdirSync(join(dir, dirname(entry)), { recursive: true });
+  mkdirSync(join(dir, 'inputs'));
+  for (const path of [...paths, 'inputs/network.py.bak']) writeFileSync(join(dir, path), path);
+  const script = `from pathlib import Path
+paths = ${JSON.stringify(paths)}
+readable = []
+for name in paths:
+    try: data = Path(name).read_text()
+    except PermissionError: continue
+    assert data == name
+    readable.append(name)
+print("readable", len(readable))
+assert readable == paths
+try: list(Path('inputs').iterdir())
+except PermissionError: pass
+else: raise AssertionError('directory listing')
+for name, mode in [('inputs/network.py.bak', 'r'), ('test/video-to-3d/new.py', 'x')] + [(p, 'r+') for p in paths]:
+    try: open(name, mode)
+    except PermissionError: continue
+    raise AssertionError((name, mode))
+print("directory, sibling and writes denied")
+`;
+  let checkId = 0;
+  const check = async path => {
+    const event = { toolName: 'task_check', toolCallId: `check:${++checkId}` };
+    assert.equal(qa.fire('tool_call', event), undefined);
+    const result = await qa.tools.task_check.execute(event.toolCallId, { path }, null, null, qa.ctx);
+    qa.fire('tool_result', event);
+    return result.content[0].text;
+  };
+  const fields = task => ({ task_id, expected_revision: task.revision, run_id: task.current_run_id });
+  const ready = await parent.run('constraint', { task_id, expected_revision: initial.revision, text: 'manual only', source: 'synthetic:p0' });
+  let review;
+  for (let i = 1; i <= 5; i++) {
+    const work = await approveAndClaim(dev, i === 1 ? ready : undefined);
+    const artifact = i === 5 ? entry : `test/video-to-3d/v${i}.py`;
+    writeFileSync(join(dir, artifact), i === 5 ? script : `# v${i}\n`);
+    await dev.run('deliver', { ...fields(work), version: `v${i}`, artifact, remaining: [], check: 'synthetic:dev' });
+    dev.fire('agent_end', {});
+    review = await approveAndClaim(qa);
+    if (i === 5) break;
+    await qa.run('review', { ...fields(review), version: `v${i}`, operation_id: `fail-v${i}`, result: 'fail', covered: [], evidence: 'synthetic:incomplete' });
+    qa.fire('agent_end', {});
+  }
+  assert.match(await check(entry), /exit=1\nreadable 0/);
+  const stopped = await parent.run('end', { ...fields(review), reason: 'interrupted', source: 'synthetic:read denied' });
+  qa.fire('agent_end', {});
+  const { issue_id } = f.s.all('issue').find(issue => issue.source_event_ref === 'fail-v4');
+  const updateIssue = n => parent.run('issue-update', { issue_id, expected_revision: n, entry_id: 'detail-' + n,
+    action: n === 5 ? 'candidate' : 'append', body: 'synthetic:dependency check', source: 'synthetic:p0' });
+  for (let n = 1; n < 6; n++) await updateIssue(n);
+  const request = { task_id, expected_revision: stopped.revision, version: 'v5', issue_id, issue_revision: 6, paths };
+  assert.equal(stopped.revision, 32);
+  await assert.rejects(qa.run('review-read-grant', { ...request, actor: f.pm, native_session_id: f.pm.session_id }), /role/);
+  await assert.rejects(parent.run('review-read-grant', { ...request, version: 'v4' }), /stale_version/);
+  await assert.rejects(parent.run('review-read-grant', { ...request, issue_revision: 5 }), /issue_conflict/);
+  const grant = await parent.run('review-read-grant', request);
+  assert.equal(grant.replaces, review.review_binding.delivery_id);
+  assert.notEqual(grant.delivery_id, grant.replaces);
+  assert.deepEqual(grant.paths, paths);
+  const handoff = await qa.run('show', { task_id, handoff: true });
+  assert.deepEqual(handoff.own_deliveries.map(d => d.delivery_id), [grant.delivery_id]);
+  await assert.rejects(qa.run('claim', { task_id, expected_revision: grant.revision, pull: true, delivery_id: grant.replaces }), /delivery_required/);
+  const unclaimed = await qa.tools.task_check.execute('unclaimed', { path: entry }, null, null, qa.ctx);
+  assert.match(unclaimed.content[0].text, /active_run/);
+  const current = await approveAndClaim(qa);
+  assert.deepEqual(current.review_binding, { run_id: current.current_run_id, delivery_id: grant.delivery_id, version: 'v5', matches_request: true });
+  assert.deepEqual(current.runs.at(-1).member, f.qa);
+  assert.deepEqual(current.contract, initial.contract);
+  assert.deepEqual(current.artifacts, stopped.artifacts);
+  assert.match(await check(paths[0]), /test_scope/);
+  assert.match(await check(entry), /exit=0\nreadable 4\ndirectory, sibling and writes denied/);
+  await updateIssue(6);
+  const stale = qa.fire('tool_call', { toolName: 'task_check', toolCallId: 'changed-defect' });
+  assert.equal(stale.block, true);
+  assert.match(stale.reason, /issue_conflict/);
+  assert.deepEqual(f.s.get('task', task_id).reviews, stopped.reviews);
+});
 
 test('WT4-PULL 扩展发现与双审计后两个 CLI 仅一胜，新运行交付实际引用材料并独评', { timeout: 45000 }, async t => {
   const { f, dir, parent, dev, qa, initial, approveAndClaim } = await nativeWiring(t, true, { resources: ['progress.md'],

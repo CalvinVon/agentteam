@@ -7,7 +7,7 @@ import { dirname, basename, join, resolve, relative, isAbsolute } from 'node:pat
 import { createHash, randomUUID } from 'node:crypto';
 import { inputJournalPath, readInputJournal, inputSnapshot, validateInputSnapshot, signalInputApproval } from './input-journal.mjs';
 import { fileURLToPath } from 'node:url';
-import { makeContract, completeContract, contractEnvelope, contractHash, verifiedBytes, verifyArtifact, artifactReference } from './contracts.mjs';
+import { makeContract, completeContract, contractEnvelope, contractHash, verifiedBytes, verifyArtifact, artifactReference, verifyReviewFiles } from './contracts.mjs';
 import { briefLine, normalizeBrief, displayBrief, choose, briefDigest } from './question-brief.mjs';
 import { freezeMaterials, verifyQuestionMaterials } from './question-materials.mjs';
 import { bindFileAccess, fileRead, fileWrite, readFileCreation, confirmedFileArtifact, cc03Task, verifyIndex } from './first-chain-files.mjs';
@@ -293,6 +293,11 @@ export class TaskStore {
     if (input.design_status !== undefined) { requireThat(['proposed', 'adopted'].includes(input.design_status), 'issue_design'); issue.design_status = input.design_status; }
     issue.updated_at = Date.now(); return true;
   }
+  requireIssuePM(input, project, actor) {
+    requireThat(actor.role === 'pm' && sameIdentity(actor, project.parent), 'role');
+    if (actor.harness === 'omp' && (project.mode === 'live' || input.native_session_id != null))
+      this.approvalBinding(project, actor, input);
+  }
   issueMutation(command, input, project, actor) {
     requireThat(this.schema_version === 2, 'migration_required', 'Explicitly upgrade schema 1 before recording issues');
     requireThat(['issue-create', 'issue-update'].includes(command), 'unknown_command');
@@ -300,6 +305,16 @@ export class TaskStore {
       requireThat(input.expected_revision === 0 && text(input.issue_id) && text(input.title)
         && ['defect', 'question', 'feedback', 'blocker'].includes(input.type)
         && text(input.source_identity) && text(input.source_event_ref) && text(input.source_problem_key), 'issue_source');
+      if (input.type === 'blocker') {
+        const id = input.task_id ?? input.task_ids?.[0];
+        requireThat(text(id) && (input.task_ids === undefined || Array.isArray(input.task_ids)
+          && input.task_ids.length === 1 && input.task_ids[0] === id), 'issue_task');
+        const task = this.get('task', id);
+        requireThat(task?.project_id === project.project_id, 'issue_task');
+        const run = task.runs.find(r => r.run_id === task.current_run_id && r.state === 'running' && sameIdentity(r.member, actor));
+        if (!run) this.requireIssuePM(input, project, actor);
+        requireThat(input.run_id == null || input.run_id === run?.run_id, 'issue_run');
+      }
       const source_key = digest([project.project_id, input.source_identity, input.source_event_ref, input.source_problem_key]);
       const creation_fingerprint = digest([input.title, input.type, input.body, input.source, input.summary, input.task_ids, input.task_id]);
       const same = this.get('issue-source', source_key);
@@ -363,14 +378,36 @@ export class TaskStore {
     requireThat(text(input.issue_id) && text(input.entry_id) && text(input.title) && text(input.body) && text(input.source)
       && text(input.source_identity) && text(input.source_event_ref) && text(input.source_problem_key)
       && input.attribution === 'unknown', 'issue_source');
-    let task = input.task_id ? this.get('task', input.task_id) : null;
-    if (task) requireThat(task.project_id === project.project_id, 'issue_task');
+    let task = text(input.task_id) ? this.get('task', input.task_id) : null;
+    if (input.task_id != null) requireThat(task?.project_id === project.project_id, 'issue_task');
     if (input.observation_kind === 'structured_failure') {
       const source = this.get('native-event', input.source_event_ref) ?? this.get('rpc-receipt', input.source_event_ref) ?? this.get('rpc-tool', input.source_event_ref);
       requireThat(source?.project_id === project.project_id && (!source.task_id || !task || task.task_id === source.task_id),
         'issue_source', 'Structured failure requires a committed project event; never infers authority');
       if (source.task_id) task = task ?? this.get('task', source.task_id);
       requireThat(!task || ['defect', 'blocker'].includes(input.type), 'issue_source');
+      if (!source.task_id && input.type === 'blocker') {
+        if (source.kind === 'gate') requireThat(sameIdentity(source.member, actor), 'role');
+        requireThat(input.task_ids === undefined || Array.isArray(input.task_ids)
+          && input.task_ids.every(id => id === task?.task_id), 'issue_task');
+        if (!task) return TaskStore.#recordObservation(this, input, project, actor, null);
+        this.requireIssuePM(input, project, actor);
+        requireThat(source.kind === 'gate' && !source.run_id && input.run_id == null && input.delivery_id == null
+          && input.source === source.source && input.source_identity === `omp:${actor.session_id}`
+          && input.source_problem_key === `gate:${input.source_event_ref}`, 'issue_source');
+        // The entry links input.task_id. The gate itself has no run, even if a worker is active on that task.
+        const result = TaskStore.#recordObservation(this, input, project, actor, null);
+        const { issue } = result;
+        requireThat(issue.type === 'blocker' && issue.observation_kind === 'structured_failure'
+          && issue.source === source.source && sameIdentity(issue.reported_by, actor)
+          && (!issue.task_ids.length || issue.task_ids.length === 1 && issue.task_ids[0] === task.task_id), 'source_conflict');
+        // Append to the original automatic report only once; retries keep its identity and revision.
+        if (!issue.task_ids.length) result.issue = this.issueMutation('issue-update', {
+          issue_id: issue.issue_id, expected_revision: input.expected_revision ?? 1, entry_id: input.entry_id, body: input.body,
+          task_id: task.task_id, operation_id: input.operation_id, source: input.source, actor,
+        }, project, actor);
+        return result;
+      }
     } else if (input.observation_kind === 'proxy_refusal') {
       requireThat(sameSessionLineage(project.parent, actor, project) && input.type === 'blocker'
         && text(input.original_member) && text(input.denial_evidence), 'role', 'Only the actual parent may record a Codex sandbox refusal; original member and denial evidence are required');
@@ -932,6 +969,87 @@ export class TaskStore {
       default: return false;
     }
   }
+  reviewReadPaths(project, task, delivery, actor) {
+    const grant = delivery?.review_read_grant, artifact = task.artifacts.at(-1);
+    requireThat(grant && task.review_read_delivery_id === delivery.delivery_id && task.state === 'review'
+      && delivery.project_id === project.project_id && delivery.task_id === task.task_id && delivery.action === 'review'
+      && delivery.control_epoch === project.control_epoch && grant.constraint_version === task.constraint_version
+      && delivery.version === artifact?.version && grant.producer_run_id === artifact.run_id
+      && grant.artifact_revision === artifact.revision && delivery.contract_digest === task.contract.digest
+      && delivery.contract_version === task.contract.version && artifact.contract_digest === task.contract.digest
+      && sameIdentity(grant.reviewer, actor) && sameIdentity(delivery.recipient, actor)
+      && actor.address === task.reviewer && actor.role === 'tester' && actor.address !== task.owner, 'stale_delivery');
+    const issue = this.get('issue', grant.issue_id);
+    requireThat(issue?.project_id === project.project_id && issue.type === 'defect' && ['open', 'review'].includes(issue.state)
+      && issue.task_ids.length === 1 && issue.task_ids[0] === task.task_id
+      && (issue.observation_kind !== 'review_failure' || sameSessionLineage(issue.reported_by, actor, project)), 'issue_scope');
+    requireThat(issue.revision === grant.issue_revision, 'issue_conflict');
+    requireThat(!task.constraints.some(c => c.active && c.denied_actions?.some(a => ['review', 'read', 'task_check'].includes(a))), 'restricted');
+    verifyArtifact(task, artifact);
+    return verifyReviewFiles(grant.paths, task.contract.body.resource_root, project.repo, this.path);
+  }
+  static #grantReviewRead(store, project, task, actor, input) {
+    requireThat(sameIdentity(project.parent, actor) && ['pm', 'user'].includes(actor.role), 'role');
+    if (project.mode === 'live') store.approvalBinding(project, actor, input);
+    const { issue_id, issue_revision, paths, version } = input;
+    const allowed = ['project_id', 'actor', 'operation_id', 'native_session_id', 'native_pid', 'control_epoch',
+      'task_id', 'expected_revision', 'issue_id', 'issue_revision', 'version', 'paths'];
+    requireThat(Object.keys(input).every(key => allowed.includes(key)) && text(issue_id)
+      && Number.isSafeInteger(issue_revision) && text(version), 'invalid');
+    requireThat(store.schema_version === 2, 'migration_required');
+    requireThat(!project.paused && !project.enabled && !project.file_access && task.state === 'review', 'state');
+    requireThat(completeContract(task.contract) && task.contract.body.capabilities.some(c => c.name === 'python-test' && c.version === '1'), 'test_scope');
+    const artifact = task.artifacts.at(-1), last = task.runs.at(-1);
+    requireThat(artifact?.version === version, 'stale_version');
+    const work = task.runs.find(r => r.run_id === artifact.run_id);
+    const reviewer = project.members.find(m => m.address === task.reviewer && m.role === 'tester');
+    requireThat(work?.purpose === 'work' && work.state === 'completed' && work.member.harness === 'omp'
+      && work.contract_digest === task.contract.digest && Array.isArray(work.resolved_inputs)
+      && sameSessionLineage(work.member, project.members.find(m => m.address === task.owner), project)
+      && last.run_id === task.current_run_id && reviewer && reviewer.address !== task.owner, 'run_binding');
+    requireThat(!task.runs.some(r => ['running', 'unknown'].includes(r.state) || store.unsettledReason(r))
+      && !store.hasPendingRpcTool(task.task_id), 'review_unsettled');
+    requireAuthority(task, project);
+    store.verifyInputs(project, work.resolved_inputs);
+    const existing = store.all('delivery').filter(d => d.project_id === project.project_id && d.task_id === task.task_id
+      && d.state !== 'fulfilled' && (d.state !== 'superseded' || !d.replaced_by && d.action === 'review' && d.version === version));
+    const [old] = existing;
+    requireThat(existing.length === 1 && old.action === 'review' && old.category === 'necessary' && old.version === version
+      && old.contract_digest === task.contract.digest && old.contract_version === task.contract.version
+      && sameSessionLineage(old.recipient, reviewer, project) && old.attempt === 0 && old.attempted_at == null && old.host_evidence == null
+      && ['queued', 'held', 'superseded', 'claimed'].includes(old.state), 'delivery_state');
+    // An explicit, version-bound grant can replace a settled stop. Ordinary retries still require the native stop receipt.
+    const unclaimed = !old.run_id && (last === work || task.review_read_delivery_id === old.delivery_id
+      && old.review_read_grant?.previous_run_id === last.run_id && old.review_read_grant.producer_run_id === work.run_id);
+    const stopped = last.purpose === 'review' && sameSessionLineage(last.member, reviewer, project)
+      && last.contract_digest === task.contract.digest && last.delivery_id === old.delivery_id && old.run_id === last.run_id
+      && (['interrupted', 'failed'].includes(last.state) && last.end_reason?.reason === last.state
+        || last.state === 'completed' && (last.settlement || task.reviews.some(r => r.run_id === last.run_id && r.result === 'partial')));
+    requireThat(unclaimed || stopped, 'review_unsettled');
+
+    // Preserve consumed approvals as evidence. An outstanding wait or unclaimed approval covers only the old snapshot.
+    for (const approval of store.all('input-approval')) {
+      if (approval.project_id === project.project_id && approval.task_id === task.task_id
+        && (approval.state === 'pending' || approval.state === 'approved' && approval.approval_id === task.input_approval_id))
+        store.put('input-approval', approval.approval_id, { ...approval, state: 'closed', reason: 'review-read-grant', closed_by: input.operation_id });
+    }
+    delete task.input_approval_id;
+    task.revision++;
+    const delivery = store.queue(task, project, input, task.reviewer, 'review');
+    delivery.replaces = old.delivery_id;
+    delivery.resolved_inputs = work.resolved_inputs;
+    delivery.review_read_grant = { issue_id, issue_revision, paths, reviewer, producer_run_id: work.run_id,
+      artifact_revision: artifact.revision, previous_run_id: last.run_id, constraint_version: task.constraint_version };
+    task.review_read_delivery_id = delivery.delivery_id;
+    store.put('delivery', old.delivery_id, { ...old, state: 'superseded', replaced_by: delivery.delivery_id });
+    store.put('delivery', delivery.delivery_id, delivery);
+    requireThat(store.pullCurrent(project, task, delivery, reviewer), 'stale_delivery');
+    store.put('task', task.task_id, task);
+    store.event('review-read-grant', { ...input, actor, source: `issue:${issue_id}@${issue_revision}` }, task, project);
+    return { project_id: project.project_id, task_id: task.task_id, revision: task.revision, state: task.state,
+      control_epoch: project.control_epoch, version, issue_id, issue_revision, reviewer: task.reviewer, paths,
+      delivery_id: delivery.delivery_id, replaces: old.delivery_id };
+  }
   pullCurrent(project, task, delivery, actor, { approved = false, workRun = null } = {}) {
     const artifact = task?.artifacts.at(-1), last = task?.runs.at(-1), repair = delivery?.action === 'repair';
     const resume = delivery?.action === 'dependency_resolved', coordinated = delivery?.action === 'coordinate_work';
@@ -949,8 +1067,8 @@ export class TaskStore {
         || stop?.kind !== 'session_stop' || stop.project_id !== project.project_id || stop.task_id !== task.task_id
         || stop.run_id !== last.run_id || stop.source !== last.end_reason.source || !sameIdentity(stop.member, last.member)
         || !held?.active || held.delivery_id !== delivery.delivery_id || digest(held.resources) !== digest(this.resourceList(task))
-        || work?.purpose !== 'work' || work.state !== 'completed' || artifact.revision !== delivery.revision
-        || (delivery.claim_history?.at(-1)?.producer_run_id ?? last.previous_run_id) !== work.run_id
+        || work?.purpose !== 'work' || work.state !== 'completed' || artifact.revision !== (delivery.review_read_grant?.artifact_revision ?? delivery.revision)
+        || (delivery.claim_history?.at(-1)?.producer_run_id ?? delivery.review_read_grant?.producer_run_id ?? last.previous_run_id) !== work.run_id
         || !sameSessionLineage(work.member, project.members.find(m => m.address === task.owner), project)
         || !sameSessionLineage(last.member, actor, project) || !sameIdentity(delivery.rebound_recipient ?? delivery.recipient, actor)
         || delivery.control_epoch !== project.control_epoch && !delivery.rebound_recipient) return false;
@@ -1011,6 +1129,10 @@ export class TaskStore {
       || artifact.contract_version !== task.contract.version) return false;
     if (!repair) {
       if (task.state !== 'review' || actor.role !== 'tester' || task.reviewer !== actor.address) return false;
+      if (task.review_read_delivery_id || delivery.review_read_grant) {
+        this.reviewReadPaths(project, task, delivery, actor);
+        return retry || last.run_id === delivery.review_read_grant.previous_run_id;
+      }
       if (retry) { verifyArtifact(task, artifact); return true; }
       return last.purpose === 'work' && last.state === 'completed' && last.member.harness === 'omp'
         && last.run_id === artifact.run_id && artifact.revision === delivery.revision;
@@ -1025,7 +1147,9 @@ export class TaskStore {
       && work?.purpose === 'work' && work.state === 'completed' && (previousClaim
         ? review.previous_run_id === previousClaim.run_id && review.recovery_from === previousClaim.run_id
           && previousClaim.producer_run_id === work.run_id && sameSessionLineage(work.member, actor, project)
-        : review?.previous_run_id === work.run_id && sameIdentity(work.member, actor) && work.control_epoch === project.control_epoch)
+        : review?.previous_run_id === (original?.review_read_grant?.previous_run_id ?? work.run_id)
+          && (!original?.review_read_grant || original.review_read_grant.producer_run_id === work.run_id)
+          && sameIdentity(work.member, actor) && work.control_epoch === project.control_epoch)
       && failed?.result === 'fail' && text(failed.evidence)
       && failed.version === artifact.version && failed.run_id === review?.run_id && review?.pull && review.purpose === 'review'
       && review.state === 'completed' && review.control_epoch === project.control_epoch
@@ -1035,7 +1159,8 @@ export class TaskStore {
       && original.state === 'fulfilled' && original.delivery_id === review.delivery_id && original.run_id === review.run_id
       && original.attempt === 0 && sameIdentity(original.recipient, review.member) && text(review.input_approval_ref)
       && original.input_approval_ref === review.input_approval_ref && review.contract_digest === task.contract.digest
-      && original.version === artifact.version && original.revision === artifact.revision && original.control_epoch === project.control_epoch
+      && original.version === artifact.version && (original.review_read_grant?.artifact_revision ?? original.revision) === artifact.revision
+      && original.control_epoch === project.control_epoch
       && original.contract_digest === task.contract.digest && original.contract_version === task.contract.version
       && original.fulfillment?.version === artifact.version && original.fulfillment.event_id === delivery.event_id
       && delivery.delivery_id === digest([delivery.event_id, delivery.recipient, 'repair', artifact.version])
@@ -1134,7 +1259,7 @@ export class TaskStore {
         }
       }
       this.db.prepare('INSERT INTO operations VALUES(?,?,?)').run(input.operation_id, fingerprint, JSON.stringify(result));
-      notify = ['input-await', 'input-approve'].includes(command) || !['discuss', 'subscribe'].includes(command) && this.db.prepare(`SELECT 1 FROM records
+      notify = ['input-await', 'input-approve', 'review-read-grant'].includes(command) || !['discuss', 'subscribe'].includes(command) && this.db.prepare(`SELECT 1 FROM records
         WHERE kind='input-approval' AND json_extract(body,'$.project_id')=? AND json_extract(body,'$.state')='pending'
         AND json_extract(body,'$.expires_at')>? LIMIT 1`).get(input.project_id, Date.now());
       this.db.exec('COMMIT');
@@ -2153,6 +2278,7 @@ export class TaskStore {
     if (command === 'graph-set') return this.graphSet(i, p, actor);
     if (command === 'decision-submit') return this.decisionSubmit(i, p, actor);
     if (command === 'decision-consume') return this.decisionConsume(i, p, actor);
+    if (command === 'review-read-grant') requireThat(text(i.task_id), 'task_id_required');
     const t = this.get('task', i.task_id);
     requireThat(t && t.project_id === p.project_id, 'unknown_task');
     if (t.active_swarm || t.delegation) {
@@ -2313,6 +2439,7 @@ export class TaskStore {
       }
       this.put('task', t.task_id, t); this.event(command, i, t, p); return t;
     }
+    if (command === 'review-read-grant') return TaskStore.#grantReviewRead(this, p, t, actor, i);
     if (command === 'input-await' || command === 'claim') {
       requireThat(i.pull === undefined || i.pull === true, 'delivery_scope');
       const last = t.runs.at(-1), failed = t.reviews.at(-1), [dep] = t.dependencies;
@@ -2325,7 +2452,9 @@ export class TaskStore {
         requireThat(text(i.delivery_id), 'delivery_required');
         if (command === 'claim') requireThat(i.pull, 'delivery_required');
       }
-      if (t.state === 'review' && last?.purpose === 'review' && last.pull && last.end_reason?.reason === 'natural')
+      if (t.state === 'review' && t.review_read_delivery_id)
+        requireThat(i.pull && i.delivery_id === t.review_read_delivery_id, 'delivery_required');
+      else if (t.state === 'review' && last?.purpose === 'review' && last.pull && last.end_reason?.reason === 'natural')
         requireThat(i.pull && i.delivery_id === last.delivery_id, 'delivery_required');
       if (last?.pull && failed?.result === 'fail' && (t.state === 'ready' && failed.run_id === last.run_id
         || t.state === 'review' && last.purpose === 'work' && last.run_id === t.artifacts.at(-1)?.run_id))
@@ -2342,7 +2471,7 @@ export class TaskStore {
       const delivery = i.delivery_id && this.get('delivery', i.delivery_id);
       if (i.pull) {
         requireThat(delivery, 'stale_delivery');
-        if (['repair', 'dependency_resolved', 'coordinate_work', 'graph_input'].includes(delivery.action) || t.runs.at(-1)?.pull) {
+        if (['repair', 'dependency_resolved', 'coordinate_work', 'graph_input'].includes(delivery.action) || delivery.review_read_grant || t.runs.at(-1)?.pull) {
           // 协调交接号按运行去重，新输入的时间顺序以实际 coordinate 事件为准。
           const prompt = batch.findLast(e => e.kind === 'prompt');
           const origin = delivery.action === 'coordinate_work' ? delivery.coordination.source_event_id : delivery.event_id;
@@ -2475,7 +2604,7 @@ export class TaskStore {
         this.validateInputApproval(p, t, approval);
         if (approval.pull) {
           this.approvalBinding(p, actor, i);
-          if (delivery.action === 'review' && delivery.state !== 'claimed') verifyArtifact(t, t.artifacts.at(-1));
+          if (delivery.action === 'review' && delivery.state !== 'claimed' && !delivery.review_read_grant) verifyArtifact(t, t.artifacts.at(-1));
         }
       }
       if (t.state === 'ready' && t.task_id === 'A' && cc03Task(p, t)) {
@@ -2672,7 +2801,8 @@ export class TaskStore {
           && !t.runs.some(r => this.unsettledReason(r)) && !this.rpcResourceHold(t.task_id)
           && !t.constraints.some(c => c.active && c.denied_actions?.includes('review')), 'stale_delivery');
         if (p.mode === 'live') requireThat(this.executionMaterial(t, p, actor) === run.material, 'stale_execution');
-        if (i.result !== 'pass') verifyArtifact(t, artifact);
+        if (t.review_read_delivery_id) this.reviewReadPaths(p, t, original, actor);
+        else if (i.result !== 'pass') verifyArtifact(t, artifact);
       }
       if (completeContract(t.contract)) requireThat(run.contract_digest === t.contract.digest
         && run.contract_version === t.contract.version && contractHash(run.contract_snapshot) === t.contract.digest, 'run_contract');
@@ -3070,6 +3200,7 @@ export class TaskStore {
       }
     } else if (command === 'redeliver') {
       requireThat(sameSessionLineage(p.parent, actor, p) && text(i.evidence), 'role');
+      requireThat(t.state !== 'review' || !t.review_read_delivery_id, 'delivery_required');
       const old = this.get('delivery', i.delivery_id);
       requireThat(old?.action !== 'coordinate_work', 'coordination_delivery', 'Keep the original coordinate_work intent; a different disposition needs its own coordination run');
       requireThat(this.taskHandoff(p, t, old?.rebound_recipient ? { ...old, recipient: old.rebound_recipient } : old), 'delivery_scope');
@@ -3081,6 +3212,7 @@ export class TaskStore {
         nextDelivery = [p.parent.address, 'reconcile'];
       } else nextDelivery = [(old.rebound_recipient ?? old.recipient).address, old.action];
     } else requireThat(false, 'unknown_command', command);
+    if (t.state !== 'review') delete t.review_read_delivery_id;
     t.revision++;
     if (command === 'question-open') this.refreshWaitingDeliveries(t);
     if (nextDelivery) {

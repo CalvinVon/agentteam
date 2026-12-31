@@ -483,6 +483,55 @@ test('TC50 两个 CLI 竞争同一修订只生成一份报告和返修，同文�
   assert.deepEqual(f.s.all('issue-entry').map(e => e.run_id).sort(), [f.request.run_id, next.run_id].sort());
 });
 
+test('only the project PM can report a task blocker without a run, including on a source retry', t => {
+  const f = journal(t), before = f.s.get('task', 'task');
+  const blocker = { type: 'blocker', title: 'Permission denied', body: 'Read access requires approval',
+    source_identity: 'pm:report', source_event_ref: 'access:1', source_problem_key: 'read' };
+  const first = f.createIssue('access', blocker, f.pm);
+  assert.deepEqual(first.task_ids, ['task']);
+  assert.deepEqual(first.reported_by, f.pm);
+  assert.equal(f.show('access').entries[0].run_id, null);
+  assert.deepEqual(f.createIssue('retry', blocker, f.pm), first);
+  for (const actor of [f.dev, f.qa, { ...f.dev, role: 'pm' }]) {
+    assert.throws(() => f.createIssue('spoof', blocker, actor), { code: 'role' });
+  }
+  assert.throws(() => f.createIssue('bad', blocker, { ...f.pm, session_id: 'wrong' }), { code: 'identity' });
+  assert.throws(() => f.createIssue('bad', { ...blocker, control_epoch: -1 }, f.pm), { code: 'epoch_conflict' });
+  f.s.put('task', 'foreign', { ...before, project_id: 'another', task_id: 'foreign' });
+  for (const task_ids of [[], ['missing'], ['foreign'], ['task', 'foreign']])
+    assert.throws(() => f.createIssue('bad', { ...blocker, task_ids }, f.pm), { code: 'issue_task' });
+  assert.throws(() => f.createIssue('bad', { ...blocker, run_id: 'unknown' }, f.pm), { code: 'issue_run' });
+  assert.throws(() => f.createIssue('bad', { ...blocker, body: 'conflicting report' }, f.pm), { code: 'source_conflict' });
+  assert.equal(f.s.all('issue-entry').length, 1);
+  assert.deepEqual(f.s.get('task', 'task'), before);
+  assert.deepEqual(f.s.all('delivery'), []);
+  const work = f.call('claim', { task_id: 'task', expected_revision: before.revision });
+  const active = { type: 'blocker', run_id: work.current_run_id };
+  assert.throws(() => f.createIssue('borrow', active, f.pm), { code: 'issue_run' });
+  assert.throws(() => f.createIssue('borrow', active, f.qa), { code: 'role' });
+  assert.deepEqual(f.createIssue('own', active, f.dev).reported_by, f.dev);
+});
+
+test('PM can recover a missed gate capture, but a disconnected native session cannot report or relink it', t => {
+  const f = journal(t), work = f.call('claim', { task_id: 'task', expected_revision: 1 });
+  const native = { native_session_id: f.pm.session_id, native_pid: process.pid, source: 'fixture:pm' };
+  f.call('native', { ...native, kind: 'session_start', session_file: f.path + '.jsonl' }, f.pm);
+  f.call('native', { ...native, kind: 'gate', operation_id: 'denied', tool_call_id: 'read' }, f.pm);
+  const report = { ...native, issue_id: 'access', entry_id: 'report', task_id: 'task', type: 'blocker',
+    title: 'Read refused', body: 'Needs approval', observation_kind: 'structured_failure', attribution: 'unknown',
+    source_identity: `omp:${f.pm.session_id}`, source_event_ref: 'denied', source_problem_key: 'gate:denied' };
+  const result = f.call('issue-observe', report, f.pm);
+  assert.equal(result.captured, true);
+  assert.deepEqual(result.issue.task_ids, ['task']);
+  assert.equal(f.show('access').entries[0].run_id, null);
+  assert.equal(f.s.events().at(-1).run_id, null);
+  f.call('native', { ...native, kind: 'session_shutdown' }, f.pm);
+  assert.throws(() => f.call('issue-observe', report, f.pm), { code: 'input_identity' });
+  assert.throws(() => f.createIssue('manual', { ...native, type: 'blocker' }, f.pm), { code: 'input_identity' });
+  assert.deepEqual(f.s.all('issue'), [result.issue]);
+  assert.deepEqual(f.s.get('task', 'task'), work);
+});
+
 test('TC50/52 structured failure links its original native event once; user words remain untriaged', t => {
   const f = journal(t), run = f.s.get('task', 'task').current_run_id;
   f.call('native', { kind: 'session_start', native_pid: 123, session_file: '/tmp/u11-session', source: 'qa:session' }, f.dev);

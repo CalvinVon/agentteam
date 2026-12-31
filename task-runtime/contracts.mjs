@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, resolve, relative } from 'node:path';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
@@ -57,6 +57,33 @@ export function makeContract(task, project, declaration = {}, previous = null) {
   const changed = !completeContract(previous) || canonicalJSON(body) !== canonicalJSON(previous.body);
   const envelope = { schema_version: 1, task_id: task.task_id, version: previous ? previous.version + (changed ? 1 : 0) : 1, body };
   return { ...envelope, digest: contractHash(envelope) };
+}
+
+// These are exact sandbox literals, never contract subpaths or additional test entry points.
+export function verifyReviewFiles(paths, root, repo, database) {
+  check(Array.isArray(paths) && paths.length > 0 && new Set(paths).size === paths.length, 'review_read_scope');
+  try {
+    check(realpathSync(repo) === root, 'review_read_scope');
+    const db = realpathSync(database);
+    for (const path of paths) {
+      check(text(path) && path.trim() === path && !isAbsolute(path) && !/^[a-z][a-z0-9+.-]*:/i.test(path)
+        && !/[\\\x00-\x1f\x7f*?]/.test(path), 'review_read_scope');
+      let file = root, stat;
+      for (const part of path.split('/')) {
+        check(part && part !== '.' && part !== '..' && part.toLowerCase() !== '.git', 'review_read_scope');
+        file = resolve(file, part);
+        stat = lstatSync(file);
+        check(!stat.isSymbolicLink(), 'review_read_scope');
+      }
+      check(stat.isFile() && stat.nlink === 1 && realpathSync(file) === file
+        && file !== db && !file.startsWith(db + '-') && !file.startsWith(db + '.input-'), 'review_read_scope');
+      accessSync(file, constants.R_OK);
+    }
+  } catch (error) {
+    if (error.syscall) check(false, 'review_read_scope');
+    throw error;
+  }
+  return paths;
 }
 
 export function verifiedBytes(reference, contract) {

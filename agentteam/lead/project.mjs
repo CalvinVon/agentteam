@@ -144,6 +144,10 @@ async function snapshot(ctx, { resuming = false, directory = false, syncNames = 
       const connected = !!(live?.valid && live.terminal_valid && live.transport === 'native' && live.source.address === member.address
         && !project.member_holds?.some(h => sameIdentity(h.member, member)));
       const row = { role: member.role, ...(member.line ? { line: member.line } : {}), registered, connected };
+      if (live?.retained && !project.member_holds?.some(h => sameIdentity(h.member, member))) {
+        row.host_state = live.retained.compatible ? 'waiting_for_pm' : 'upgrade_required';
+        row.pane = `hc:${member.address}`;
+      }
       if (syncNames && connected && live.space) targets.push({ member, space: live.space, row });
       if (!directory) return row;
       row.name = memberName(member);
@@ -161,6 +165,8 @@ async function snapshot(ctx, { resuming = false, directory = false, syncNames = 
     const { mode, revision, control_epoch, enabled, paused, lines = 1 } = project;
     const result = { state: ready ? 'ready' : 'reconciliation_required', mode, revision, control_epoch, enabled, paused, lines, roles: members };
     if (project.designer) result.designer = true;
+    if (members.some(m => m.host_state === 'upgrade_required')) result.reason = '主控已退出，存活席位仍使用旧版。请在原席位安全退出后按原会话恢复，勿重复启动。';
+    else if (members.some(m => m.host_state === 'waiting_for_pm')) result.reason = '主控已退出，存活席位等待原主控恢复。可用 --recover 接续。';
     if (store.get('research-budget', ctx.project_id)) {
       result.research = researchStatus(store, project);
     }
@@ -292,7 +298,7 @@ async function launch(ctx, recover, lines = 1, designer = false, change, retry) 
   check(!missing.length, `请先安装或启动 ${missing.join('、')}，再接入项目。尚未创建成员。`);
   const core = hc('server', 'status').core.id;
   let session = randomUUID(), revision = 0, epoch = 0, partial;
-  const files = {};
+  const files = {}, retain = [], inherited = [];
   if (recover) {
     const { TaskStore, sameIdentity } = await import(join(root, 'task-runtime/store.mjs'));
     const store = TaskStore.openExisting(ctx.db);
@@ -313,12 +319,23 @@ async function launch(ctx, recover, lines = 1, designer = false, change, retry) 
       const online = recover.roles.filter(row => row.connected).map(seatKey);
       const parent = project.parent;
       check(!online.length || online.includes('pm'), '主控已退出，仍在线的成员不能改挂到其他主控。请先核对原父级。');
-      const missing = change ? [] : project.members.filter(member => !online.includes(seatKey(member)));
+      check(!recover.roles.some(row => row.host_state === 'upgrade_required'), recover.reason);
+      const missing = change ? [] : project.members.filter(member => {
+        const row = recover.roles.find(r => seatKey(r) === seatKey(member));
+        if (row?.host_state === 'waiting_for_pm') retain.push(member.address);
+        return !row?.connected && row?.host_state !== 'waiting_for_pm';
+      });
       check(!change || online.includes('pm'), '需由已登记的在线总监处理，不能替换主控。');
       check((change || missing.length) && !store.all('task').some(t => t.project_id === ctx.project_id
         && t.runs.some(r => r.state === 'running' && missing.some(m => sameIdentity(m, r.member)))), '请先核清原成员未结束的执行。');
       for (const member of missing) {
-        const { binding } = exitedSeat(ctx, member, store, core, sameIdentity);
+        const { binding, old } = exitedSeat(ctx, member, store, core, sameIdentity);
+        if (online.length && old.parent !== parent.address) {
+          const proof = project.previous_bindings?.findLast(b => b.recovery?.kind === 'same-session-parent-exit')?.recovery;
+          check(sameIdentity(proof?.member, parent) && proof.retained?.some(r => sameIdentity(r.member, member)
+            && r.pid === binding.pid && r.parent === old.parent), '原席位父级与恢复回执不一致。');
+          inherited.push(member.address);
+        }
         files[seatKey(member)] = resumeFile(member, binding);
       }
       if (online.length) {
@@ -336,7 +353,7 @@ async function launch(ctx, recover, lines = 1, designer = false, change, retry) 
       revision = project.revision; epoch = project.control_epoch;
     } finally { store.close(); }
   }
-  const request = retry ?? { repo: ctx.repo, session, core, revision, epoch, lines, designer, change, files, partial, operation_id: randomUUID() };
+  const request = retry ?? { repo: ctx.repo, session, core, revision, epoch, lines, designer, change, files, retain, inherited, partial, operation_id: randomUUID() };
   const file = join(ctx.state, 'launch.json');
   const resultPath = join(ctx.state, `${request.operation_id}.result`);
   const start = partial ? ['send', ...(partial.status === 'idle' ? ['--if', 'idle'] : []), partial.parent.address,

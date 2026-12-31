@@ -332,6 +332,8 @@ async function followTask(ctx, view, action, id, goal, requestedLine, design = f
         let instruction = '首次工作用 show 核对当前任务，无交接号，不填 pull 和 delivery_id。';
         if (last || deliveries.length) {
           const [d] = deliveries;
+          if (deliveries.length === 1 && d.state === 'held' && d.control_epoch !== project.control_epoch)
+            check(false, `原交接 ${d.delivery_id} 已暂挂，控制代次 ${d.control_epoch} 已变为 ${project.control_epoch}。请总监核对原单与投递回执，勿直接补发。`);
           check(deliveries.length === 1 && (review ? d.action === 'review' : ['repair','coordinate_work','graph_input','dependency_resolved'].includes(d.action)) && store.pullCurrent(project, t, d, member),
             '未找到可由本人主动领取的唯一原交接，请核对原单。');
           const version = d.action === 'graph_input' ? '领取后核对回执 resolved_inputs 中的上游版本和证据' : `版本 ${d.version}`;

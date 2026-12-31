@@ -50,17 +50,20 @@ else if (command === 'get') {
   const option = args.includes('--resume') ? '--resume' : '--session-id';
   const session = args[args.indexOf(option) + 1];
   const address = env.HC_TERMINAL_ID = `${env.AGENTTEAM_SEAT}-${env.AGENTTEAM_LINE || 1}${option === '--resume' ? '-resumed' : ''}`;
+  const pm = args.includes('--no-parent');
+  if (pm) env.TEST_EXTENSION = args[args.indexOf('--extension') + 1];
   const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'seat', session], { env, stdio: 'ignore' });
   child.unref();
-  const info = terminal(address, child.pid, ['omp', option, session], labels, args[args.indexOf('--parent') + 1]);
+  const info = terminal(address, child.pid, ['omp', option, session], labels, pm ? null : args[args.indexOf('--parent') + 1]);
+  save(address, { ...info, die_with_parent: !pm && !args.includes('--outlive-parent') });
   appendFileSync(path('runs'), address + '\n');
   print({ address, created_ms: info.created_ms, parent: info.parent });
 } else if (command === 'seat') {
   const [session] = args, file = join(state, session), pm = process.env.AGENTTEAM_SEAT === 'pm';
   const watchdog = setTimeout(() => process.exit(2), 30000);
   try {
-    const { default: nativeTeam } = await import('../../agentteam/lead/native-team.mjs');
-    if (pm) {
+    const { default: nativeTeam } = await import(process.env.TEST_EXTENSION || '../../agentteam/lead/native-team.mjs');
+    if (pm && !process.env.TEST_EXTENSION) {
       const request = JSON.parse(readFileSync(join(state, 'launch.json')));
       terminal('pm', process.pid, ['omp', '--session-id', session], { 'herdr.space': 'isolated', 'agentteam.controller': request.operation_id,
         'agentteam.runtime': 'lead', 'agentteam.lines': '1', 'agentteam.designer': '0', 'agentteam.recover': '1', 'agentteam.expand': '1' }, null);
@@ -73,7 +76,7 @@ else if (command === 'get') {
     nativeTeam({ on: (name, fn) => { if (name === 'session_start') hooks.push(fn); }, registerCommand: (name, def) => { commands[name] = def; },
       setActiveTools() {}, registerTool() {}, zod: { object: () => ({ strict() {} }), enum: x => x, string: () => ({ describe: x => x }) } });
     for (const hook of hooks) await hook({}, host);
-    if (pm) {
+    if (pm && process.send) {
       watch(base, async (_, name) => {
         if (name !== 'admin' || !existsSync(path(name))) return;
         const [action, id] = read(name); unlinkSync(path(name));

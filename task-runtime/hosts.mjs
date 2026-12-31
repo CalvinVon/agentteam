@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { coreContinuationHold, requireThat, sameIdentity } from './store.mjs';
+import { coreContinuationHold, requireThat, sameIdentity, validFixedRoster } from './store.mjs';
 import { createReadStream, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const exec = promisify(execFile);
@@ -20,14 +20,27 @@ export class CoreHost {
     const managed = rpc?.connected && sameIdentity(rpc.member, member) && rpc.terminal?.address === member.address
       && rpc.terminal?.core_id === server.core.id && rpc.terminal?.created_ms === member.created_ms
       && rpc.relay_pid === target.foreground?.pid && rpc.session_id === member.session_id;
-    const base = member.machine === 'local' && server.core.id === member.core_id && target.created_ms === member.created_ms
-      && target.state === 'live' && (member.address === project.parent.address || target.parent === project.parent.address) && parent.created_ms === project.parent.created_ms
-      && parent.state === 'live' && target.foreground?.cwd === expectedCwd;
+    const child = member.address !== project.parent.address;
+    const endpoint = member.machine === 'local' && server.core.id === member.core_id && target.created_ms === member.created_ms
+      && target.state === 'live' && parent.created_ms === project.parent.created_ms && target.foreground?.cwd === expectedCwd;
     const nativeValid = native?.connected && native.member.session_id === member.session_id && native.pid === target.foreground?.pid
       && native.member.core_id === member.core_id && native.member.created_ms === member.created_ms;
     const rpcValid = managed && rpc.rpc_pid > 0 && rpc.session_file;
+    const independent = child && endpoint && target.die_with_parent === false && member.harness === 'omp'
+      && target.address === member.address && target.status?.app === 'omp' && nativeValid && !rpc?.connected
+      && sameIdentity(native.member, member) && parent.address === project.parent.address && server.core.id === project.parent.core_id;
+    // A retained process still belongs to its original terminal tree. Only a verified PM restore can bridge that tree.
+    const prior = independent && target.parent !== project.parent.address && project.previous_bindings?.findLast(b => b.recovery?.kind === 'same-session-parent-exit');
+    const controller = prior && this.store.get('native', `${project.project_id}:${project.parent.address}`);
+    const inherited = prior && sameIdentity(prior.recovery.member, project.parent) && sameIdentity(controller?.member, project.parent)
+      && (parent.state === 'finished' || controller.connected && controller.pid === parent.foreground?.pid)
+      && prior.recovery.retained?.some(r => sameIdentity(r.member, member) && r.pid === native.pid && r.parent === target.parent);
+    const linked = !child || target.parent === project.parent.address || inherited;
+    const base = endpoint && linked && parent.state === 'live';
     const valid = base && (nativeValid || rpcValid);
+    const waiting = independent && linked && parent.state === 'finished';
     return { valid: !!valid, terminal_valid: !!(base && (target.status?.app === member.harness || managed)),
+      ...(waiting ? { retained: { member, pid: native.pid, parent: target.parent, compatible: target.labels?.['agentteam.retain'] === '1' } } : {}),
       session_identity: nativeValid || rpcValid ? 'confirmed' : 'unknown', transport: rpcValid ? 'rpc' : nativeValid ? 'native' : null,
       space: target.labels?.['herdr.space'],
       reason: valid ? null : 'matching live native or managed RPC session binding required',
@@ -87,7 +100,15 @@ export class CoreHost {
     requireThat(old.harness === 'omp' ? header?.id === old.session_id : header?.payload?.id === old.session_id,
       'native_identity', 'native session header does not match the original UUID');
     const member = { ...old, address, created_ms: current.created_ms };
-    return { kind: 'same-session-parent-exit', previous: old, member, native_pid: request.native_pid, session_file, old_state: previous.state };
+    const retained = [];
+    if (request.retain?.length) requireThat(validFixedRoster(project) && !project.enabled && !project.paused, 'parent_recovery');
+    for (const id of request.retain ?? []) {
+      const child = project.members.find(m => m.address === id);
+      const proof = child && (await this.inspect(child, project)).retained;
+      requireThat(proof?.compatible && !project.member_holds?.some(h => sameIdentity(h.member, child)), 'parent_recovery');
+      retained.push(proof);
+    }
+    return { kind: 'same-session-parent-exit', previous: old, member, native_pid: request.native_pid, session_file, old_state: previous.state, retained };
   }
   async memberReplacement(project, request) {
     requireThat(project?.mode === 'live' && sameIdentity(request.actor, project.parent)
@@ -213,7 +234,13 @@ export function checkExecution(store, project_id, actor, tool) {
       && ticket.delivery_id === run.delivery_id && ticket.revision === run.baseline && bound,
       'continuation_ticket', `parent ${project.parent.address} must verify the missing or stale host binding before manual continuation`);
   }
-  return { allowed: true, task_id: task.task_id, revision: task.revision, control_epoch: project.control_epoch, run_id: run.run_id, tool };
+  const admission = { allowed: true, task_id: task.task_id, revision: task.revision, control_epoch: project.control_epoch, run_id: run.run_id, tool };
+  if (tool === 'task_check' && task.review_read_delivery_id) {
+    requireThat(run.pull && delivery?.state === 'claimed' && delivery.run_id === run.run_id
+      && delivery.input_approval_ref === run.input_approval_ref, 'stale_delivery');
+    admission.review_read_paths = store.reviewReadPaths(project, task, delivery, actor);
+  }
+  return admission;
 }
 
 export function deliveryMessage(d) {

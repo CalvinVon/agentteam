@@ -38,7 +38,8 @@ function inbox(store, project, actor, input, taskId) {
     try {
       if (!store.pullCurrent(project, task, d, actor)) continue;
     } catch (error) {
-      if (['artifact_changed', 'artifact_unverified', 'artifact_scope', 'artifact_binding', 'question_material', 'graph_dependency'].includes(error.code)) continue;
+      if (['artifact_changed', 'artifact_unverified', 'artifact_scope', 'artifact_binding', 'question_material', 'graph_dependency'].includes(error.code)
+        || d.review_read_grant && ['review_read_scope', 'issue_scope', 'issue_conflict', 'restricted', 'stale_delivery'].includes(error.code)) continue;
       throw error;
     }
     rows.push({ task_id: d.task_id, delivery_id: d.delivery_id, action: d.action, version: d.version, state: d.state,
@@ -197,6 +198,7 @@ export function readTask(store, project, command, input) {
   else if (!parent && !owner) {
     const { project_id, task_id, revision, state, owner, responsible, reviewer, goal, acceptance, contract, current_run_id, next_action } = t;
     value = { project_id, task_id, revision, control_epoch: project.control_epoch, state, owner, responsible, reviewer, goal, acceptance, contract, current_run_id, next_action,
+      ...(actor.address === reviewer && t.review_read_delivery_id ? { review_read_delivery_id: t.review_read_delivery_id } : {}),
       constraints: t.constraints.filter(c => c.active).map(({id, text, source, version, denied_actions}) => ({id, text, source, version, denied_actions})),
       artifacts: t.artifacts.map(a => ({ ...a, ...(!a.sha256 ? { legacy_incomplete: true } : {}) })),
       reviews: t.reviews.map(({version, result, covered, evidence}) => ({version, result, covered, evidence})),
@@ -209,6 +211,7 @@ export function readTask(store, project, command, input) {
   } else if (command === 'show') {
     const { project_id, task_id, revision, goal, acceptance, source, constraints, constraint_version, contract, resources, resource_scope, owner, responsible, reviewer, state, next_action, dependencies, artifacts, reviews, current_run_id, questions, input_coverage, coverage_source, stall, reconciliation, coordination } = t;
     return { project_id, task_id, revision, goal, acceptance, source, constraints, constraint_version, contract, resources, resource_scope, owner, responsible, reviewer, state, next_action, dependencies, artifacts, reviews, current_run_id, questions, input_coverage, coverage_source, stall, reconciliation, coordination,
+      ...(parent && t.review_read_delivery_id ? { review_read_delivery_id: t.review_read_delivery_id } : {}),
       ...(project.lines ? { line: t.line ?? 1 } : {}),
       ...(t.design ? { design: true } : {}),
       ...(!completeContract(contract) || artifacts.some(a => !a.sha256) ? { legacy_incomplete: true } : {}),

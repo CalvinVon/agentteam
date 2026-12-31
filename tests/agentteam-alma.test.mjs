@@ -539,6 +539,26 @@ test('expand-lines resumes interrupted launch and binding on the original contro
   assert.equal((await run('--recover')).state, 'ready');
   assert.deepEqual(project().members.map(m => m.session_id), prior.members.map(m => m.session_id));
   assert.deepEqual(project().members.map(m => m.address), ['pm', 'developer-1-resumed', 'tester-1', 'developer-2', 'tester-2-resumed']);
+  const survivors = project().members.slice(1);
+  save(join(base, 'pm'), { ...read(join(base, 'pm')), state: 'finished', exit_code: 0 });
+  const legacyPath = join(base, 'tester-1'), original = read(legacyPath);
+  save(legacyPath, { ...original, labels: { ...original.labels, 'agentteam.retain': undefined } });
+  await assert.rejects(run('--recover'), /旧版/);
+  assert.equal(existsSync(launch), false);
+  save(legacyPath, original);
+  const disconnected = f.invoke(entry, '--members');
+  assert.equal(disconnected.status, 2);
+  assert.ok(JSON.parse(disconnected.stdout).roles.slice(1).every(r => !r.connected && r.host_state === 'waiting_for_pm'));
+  const runs = readFileSync(join(base, 'runs'), 'utf8');
+  assert.equal((await run('--recover')).state, 'ready');
+  assert.deepEqual(project().members.slice(1), survivors);
+  assert.equal(project().parent.session_id, prior.parent.session_id);
+  assert.equal(readFileSync(join(base, 'runs'), 'utf8'), runs + 'pm-1-resumed\n');
+  const path = join(base, 'tester-1'), seat = read(path);
+  save(path, { ...seat, parent: 'foreign' });
+  assert.equal(f.invoke(entry, '--status').status, 2);
+  save(path, { ...seat, foreground: { ...seat.foreground, pid: seat.foreground.pid + 1 } });
+  assert.equal(f.invoke(entry, '--status').status, 2);
 });
 
 function expansion(f, line) {
@@ -620,6 +640,18 @@ test('line expansion is atomic, protects active work and lets each original or n
   }
 });
 
+test('a held review from the prior controller reports its epoch without sending a second handoff', t => {
+  const f = lineWork(t), [, dev, qa] = f.project.members;
+  f.create('job', 1);
+  f.claim('job', dev);
+  f.deliver('job', dev);
+  const d = f.store.get('delivery', f.inbox(qa)[0].delivery_id);
+  f.store.put('delivery', d.delivery_id, { ...d, state: 'held' });
+  f.store.put('project', 'demo', { ...f.project, control_epoch: 1 });
+  assert.match(f.invoke(entry, '--step', 'job').stderr, /控制代次 0 已变为 1/);
+  assert.equal(f.store.get('delivery', d.delivery_id).state, 'held');
+  assert.ok(!readdirSync(f.state).some(s => s.endsWith('.manual')));
+});
 test('parallel lines keep disjoint work, reservations, summary and private QA inboxes separate', t => {
   const f = lineWork(t), { project, store, call, pm } = f;
   const [, a, qa, b, qb] = project.members;

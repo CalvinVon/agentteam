@@ -52,16 +52,19 @@ export default function taskRuntime(pi) {
   const record = (kind, fields = {}) => recordFact(kind, fields).result;
   const captureGate = (fact, ctx) => {
     try {
-      invoke('issue-observe', { issue_id: `auto:${fact.operation_id}`, entry_id: `report:${fact.operation_id}`,
+      const { issue } = invoke('issue-observe', { issue_id: `auto:${fact.operation_id}`, entry_id: `report:${fact.operation_id}`,
         title: `Runtime tool gate refusal`, type: 'blocker', source: fact.source, source_identity: `omp:${session}`,
         source_event_ref: fact.operation_id, source_problem_key: `gate:${fact.operation_id}`,
         body: 'A business tool was refused by the persistent runtime gate; manual review is required. No tool input is copied.',
         observation_kind: 'structured_failure', attribution: 'unknown' });
+      if (issue.reported_by.role === 'pm' && !issue.task_ids.length)
+        return `\n本地已记录权限阻塞 ${issue.issue_id}。用 task_runtime issue-show 核对后，issue-observe 沿用 issue_id、title、type、observation_kind、attribution 和全部 source 字段，补 task_id、新 entry_id 和 body。无需领取任务。`;
     } catch (error) { ctx.ui.notify(`Task runtime: failure metadata not recorded: ${error.message}`, 'error'); }
   };
   const recordGate = (ctx, fields) => {
-    try { captureGate(recordFact('gate', fields), ctx); }
+    try { return captureGate(recordFact('gate', fields), ctx) ?? ''; }
     catch (error) { ctx.ui.notify(`Task runtime: gate metadata not recorded: ${error.message}`, 'error'); }
+    return '';
   };
   const persist = events => {
     const inputs = events.filter(event => ['input', 'prompt'].includes(event.fields.kind));
@@ -172,17 +175,17 @@ export default function taskRuntime(pi) {
       if (restrictedTools && !restrictedTools.includes(event.toolName)) {
         // A denied host diagnostic has no business effect. Record it locally without interrupting the run.
         if (event.toolName === 'report_issue') {
-          recordGate(ctx, { tool_call_id: event.toolCallId, text: 'Blocked host diagnostic: report_issue' });
-          return { block: true, reason: '外部诊断未发送。请在原执行内核实实际证据，将差异写入自检或评审记录。' };
+          const hint = recordGate(ctx, { tool_call_id: event.toolCallId, text: 'Blocked host diagnostic: report_issue' });
+          return { block: true, reason: '外部诊断未发送。' + (hint || '请在原执行内核实实际证据，将差异写入自检或评审记录。') };
         }
-        recordGate(ctx, { tool_call_id: event.toolCallId, parent_tool_call_id: event.parentToolCallId, blocked_tool: event.toolName, text: `Tool outside restricted session scope: ${event.toolName}` });
-        return { block: true, reason: `TASK_RUNTIME_GATE: ${event.toolName} requires manual handling by the project parent` };
+        const hint = recordGate(ctx, { tool_call_id: event.toolCallId, parent_tool_call_id: event.parentToolCallId, blocked_tool: event.toolName, text: `Tool outside restricted session scope: ${event.toolName}` });
+        return { block: true, reason: `TASK_RUNTIME_GATE: ${event.toolName} requires manual handling by the project parent${hint}` };
       }
       const admission = invoke('gate', { tool: event.toolName });
       record('tool_call', { tool_call_id: event.toolCallId, parent_tool_call_id: event.parentToolCallId, admission, track_settlement: true });
     } catch (error) {
-      recordGate(ctx, { tool_call_id: event.toolCallId, parent_tool_call_id: event.parentToolCallId, text: `blocked ${event.toolName}: ${error.message}` });
-      return { block: true, reason: `TASK_RUNTIME_GATE: ${error.message}` };
+      const hint = recordGate(ctx, { tool_call_id: event.toolCallId, parent_tool_call_id: event.parentToolCallId, text: `blocked ${event.toolName}: ${error.message}` });
+      return { block: true, reason: `TASK_RUNTIME_GATE: ${error.message}${hint}` };
     }
   });
   pi.on('tool_result', (event, ctx) => {
@@ -243,20 +246,25 @@ export default function taskRuntime(pi) {
   });
   if (restrictedTools?.includes('task_check')) pi.registerTool({
     name: 'task_check', label: '独验合成测试',
-    description: '仅限已领取评审且合同允许 python-test v1。运行一个合同读取范围内的 Python 测试文件。无网络，仅临时目录可写，不接受脚本正文或 Shell 参数。',
+    description: '仅限已领取评审且合同允许 python-test v1。运行一个合同读取范围内的 Python 测试文件。原单增补的只读依赖不能作为测试入口。无网络，仅临时目录可写，不接受脚本正文或 Shell 参数。',
     parameters: z.object({ path: z.string() }).strict(),
     async execute(_id, { path }, _signal, _onUpdate, ctx) {
       let temp;
       try {
         bind(ctx); flush();
-        const { task_id } = invoke('gate', { tool: 'task_check' });
-        const { resource_root, read_scope } = invoke('show', { task_id }).contract.body;
+        const { task_id, revision, control_epoch, run_id, review_read_paths = [] } = invoke('gate', { tool: 'task_check' });
+        const task = invoke('show', { task_id });
+        if (task.revision !== revision || task.control_epoch !== control_epoch || task.current_run_id !== run_id) throw Error('stale_execution');
+        const { resource_root, read_scope } = task.contract.body;
         const file = realpathSync(resolve(resource_root, path)), rel = relative(resource_root, file);
         if (isAbsolute(path) || rel.startsWith('../') || !rel.endsWith('.py') || !read_scope.some(s => s === '.' || rel === s || rel.startsWith(s + '/'))) throw Error('test_scope');
         const python = ['/opt/homebrew/bin/python3','/usr/local/bin/python3','/usr/bin/python3'].find(p => existsSync(p));
         if (!python) throw Error('Python 3 unavailable');
         temp = realpathSync(mkdtempSync(join(tmpdir(), 'agentteam-check-')));
-        const reads = read_scope.map(s => `(subpath ${JSON.stringify(resolve(resource_root, s))})`).join(' ');
+        const reads = [
+          ...read_scope.map(s => `(subpath ${JSON.stringify(resolve(resource_root, s))})`),
+          ...review_read_paths.map(s => `(literal ${JSON.stringify(resolve(resource_root, s))})`),
+        ].join(' ');
         // macOS framework Python execs its bundled interpreter after the loader inspects the root directory.
         const executable = realpathSync(python), framework = resolve(executable, '../../Resources/Python.app/Contents/MacOS/Python');
         const profile = `(version 1)(deny default)(allow process-exec (literal ${JSON.stringify(executable)}) (literal ${JSON.stringify(framework)}))
@@ -295,8 +303,10 @@ export default function taskRuntime(pi) {
   };
   pi.registerTool({
     name: 'task_runtime', label: 'Persistent task',
-    description: 'Read or update the bound persistent task. claim before business tools; pass exact revision/epoch/run/delivery. claim/deliver/review return receipts. Use show with task_id for details, add run_id for the contract snapshot. review requires evidence text, result pass/fail/partial and covered as exact acceptance strings. This lifecycle tool remains available while paused; role checks still apply. coordinate: explicitly return execution with request.disposition="return_to_owner"; read coordination.delivery_id and let the Owner claim that coordinate_work ID. Omitting disposition only records the coordination result. 决定材料未齐时 question 只登记。原负责人读完材料并核对依据未变后，首次呈现只传 present_prepared:true、task_id、question_id、原 run_id、open_revision、question_epoch、brief_digest、scope 和已核任务 expected_revision。修订冲突须重新核对。',
-    parameters: z.object({ command: z.enum(['show', 'research-request', 'research-run', 'research-review', 'board-update', 'board-check', 'board-grant', 'board-ack', 'discuss', 'subscribe', 'swarm-open', 'swarm-integrate', 'swarm-cancel', 'context', 'backup', 'claim', 'deliver', 'review', 'constraint', 'pause', 'resume', 'cancel', 'enable', 'disable', 'activate', 'restore-parent', 'handoff', 'rebind', 'capability', 'recover', 'operation', 'coverage', 'input-await', 'input-approve', 'result-confirm', 'wait', 'satisfy', 'coordinate', 'progress', 'end', 'create', 'redeliver', 'question', 'issue-observe', 'issue-create', 'issue-update', 'issue-list', 'issue-show', 'graph-set', 'replan', 'decision-submit', 'decision-consume', 'exception-list', 'assign']), request: z.string().describe('JSON object. research-request 传 topic、question、expected_revision:0、control_epoch，成员另传本人 task_id 和 run_id。总监 show {"research":true} 查额度后 research-run 传 topic、expected_revision、budget_revision、control_epoch、sources 编号数组、tokens、seconds、cost_minor（美分）。research-review 传 topic、expected_revision、control_epoch、run_id、result (accept/reject)、evidence。show 传 research:true 和 keyword 查已采纳结论。') }),
+    description: 'Read or update the bound persistent task. claim before business tools; pass exact revision/epoch/run/delivery. claim/deliver/review return receipts. Use show with task_id for details, add run_id for the contract snapshot. review requires evidence text, result pass/fail/partial and covered as exact acceptance strings. This lifecycle tool remains available while paused; role checks still apply. coordinate: explicitly return execution with request.disposition="return_to_owner"; read coordination.delivery_id and let the Owner claim that coordinate_work ID. Omitting disposition only records the coordination result. 决定材料未齐时 question 只登记。原负责人读完材料并核对依据未变后，首次呈现只传 present_prepared:true、task_id、question_id、原 run_id、open_revision、question_epoch、brief_digest、scope 和已核任务 expected_revision。修订冲突须重新核对。'
+      + ' 当前 parent 用 review-read-grant 传 task_id、expected_revision、control_epoch、version、issue_id、issue_revision 和 paths（仓库相对单文件数组）。原 QA 按新 delivery_id 以 pull:true 重新申请输入审批并领取。仅 task_check 增读这些文件。'
+      + ' 项目 PM 无需 run 即可上报任务权限阻塞。已有门禁档案按提示用 issue-observe 关联。手工用 issue-create 传 type:"blocker"、task_id、expected_revision:0、issue_id、entry_id、title、body、source、source_identity、source_event_ref、source_problem_key。重试沿用原来源键。',
+    parameters: z.object({ command: z.enum(['show', 'research-request', 'research-run', 'research-review', 'board-update', 'board-check', 'board-grant', 'board-ack', 'discuss', 'subscribe', 'swarm-open', 'swarm-integrate', 'swarm-cancel', 'context', 'backup', 'claim', 'deliver', 'review', 'review-read-grant', 'constraint', 'pause', 'resume', 'cancel', 'enable', 'disable', 'activate', 'restore-parent', 'handoff', 'rebind', 'capability', 'recover', 'operation', 'coverage', 'input-await', 'input-approve', 'result-confirm', 'wait', 'satisfy', 'coordinate', 'progress', 'end', 'create', 'redeliver', 'question', 'issue-observe', 'issue-create', 'issue-update', 'issue-list', 'issue-show', 'graph-set', 'replan', 'decision-submit', 'decision-consume', 'exception-list', 'assign']), request: z.string().describe('JSON object. research-request 传 topic、question、expected_revision:0、control_epoch，成员另传本人 task_id 和 run_id。总监 show {"research":true} 查额度后 research-run 传 topic、expected_revision、budget_revision、control_epoch、sources 编号数组、tokens、seconds、cost_minor（美分）。research-review 传 topic、expected_revision、control_epoch、run_id、result (accept/reject)、evidence。show 传 research:true 和 keyword 查已采纳结论。') }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       try {
         let value;

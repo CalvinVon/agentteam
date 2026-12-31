@@ -569,6 +569,11 @@ for (const [confirmation, lines, design = false] of [[false, 1], [true, 1], [fal
   assert.equal(task().reviewer, resumed.address);
   assert.equal(task().reviews.at(-1).reviewer.address, qa.address);
   assert.equal(f.run('--run', 'job').next, result.next);
+  assert.equal(f.run('--stalls').state, confirmation ? 'waiting' : 'clear');
+  const changed = task();
+  changed.reviews.at(-1).reviewer.session_id = randomUUID();
+  store.put('task', 'job', changed);
+  assert.equal(f.run('--stalls').state, 'unknown');
   assert.equal(readdirSync(f.state).filter(path => path.endsWith('.manual')).length, 2 * runs.length + 2);
   assert.equal(notices.size, 2 * runs.length + 2);
 });

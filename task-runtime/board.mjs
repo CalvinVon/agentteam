@@ -1,4 +1,4 @@
-import { digest, requireThat, sameIdentity } from './store.mjs';
+import { digest, requireThat, sameIdentity, sameSessionLineage } from './store.mjs';
 
 const validText = (s, max) => typeof s === 'string' && s.trim() && s.length <= max && !/[\u0000-\u001f]/u.test(s);
 const stepKey = (p, run) => digest([p.project_id, p.control_epoch, run.run_id]);
@@ -112,7 +112,10 @@ export function snapshot(store, project, now, latest = new Map()) {
       state = 'unknown'; reason = 'reconcile'; next = project.parent.address;
     } else if (state === 'done') {
       const review = task.reviews.at(-1);
-      if (!version || review?.result !== 'pass' || review.version !== version || review.reviewer?.address !== reviewer || reviewer === owner) {
+      const currentReviewer = project.members.find(member => member.address === reviewer);
+      if (!version || review?.result !== 'pass' || review.version !== version || reviewer === owner
+        || !sameSessionLineage(review.reviewer, currentReviewer, project)
+        || run?.purpose !== 'review' || run.state !== 'completed' || review.run_id !== run.run_id || !sameIdentity(review.reviewer, run.member)) {
         state = 'unknown'; reason = 'review_missing';
       } else if (task.notify_parent_result && !outbox.some(d => store.resultNoticeCurrent(d, task, project) && d.state === 'fulfilled'
         && d.consumption?.version === version && d.consumption.review_event_id === review.event_id && sameIdentity(d.consumption.actor, project.parent))) state = 'awaiting_receipt';

@@ -1,5 +1,47 @@
 #!/usr/bin/env node
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { join } from 'node:path';
+
+function alma(...args) {
+  return execFileSync('alma', args, { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
+}
+
+function checkOrigin(thread, wake) {
+  const ref = `alma:${thread}`;
+  let status;
+  try {
+    status = JSON.parse(alma('lead', 'status', '--lead', ref, '--json'));
+    if (wake && JSON.parse(alma('thread', 'info', thread, '--json')).id !== thread) throw new Error();
+  } catch { throw new Error('AgentTeam · 无法核实当前 Alma 会话或 Lead 模式，保留原项目，只查进度。'); }
+  if (!(status?.lead === null || status?.lead?.ref === ref && status.lead.active === false))
+    throw new Error('AgentTeam · 请先确认当前 Alma 会话已关闭 Lead 自主派发。可用 --status 或 --progress 只读查看。');
+}
+
+// A lost reply cannot authorize a second model turn. Never relay task text as a user message.
+async function wakeOrigin(thread, result) {
+  const { projectFor, save } = await import('./project.mjs');
+  const ctx = projectFor();
+  const events = (result.tasks ?? [result]).map(({ task_id, revision, next, open_review_defects }) =>
+    [task_id, revision, next, open_review_defects]).sort(([a], [b]) => a.localeCompare(b));
+  const key = createHash('sha256').update(JSON.stringify([thread, events])).digest('hex');
+  const path = join(ctx.state, `${key}.wake`);
+  try {
+    writeFileSync(path, JSON.stringify('unknown'), { flag: 'wx', mode: 0o600, flush: true });
+  } catch (error) {
+    if (error.code !== 'EEXIST') return 'unknown';
+    try { return readFileSync(path, 'utf8') === JSON.stringify('sent') ? 'already_sent' : 'unknown'; }
+    catch { return 'unknown'; }
+  }
+  try {
+    checkOrigin(thread, true);
+    const summary = events.map(([id, revision, next]) => `${id} r${revision ?? '?'} ${next}`).join('，');
+    alma('thread', 'send', thread, `AgentTeam 原单进展 ${summary}。请按已有授权核对结果。此提醒不授予派工、重发或签收权。`);
+    save(path, 'sent');
+    return 'sent';
+  } catch { return 'unknown'; }
+}
 
 // Keep the installed Skill and the text received by a new member in sync.
 function brief(role, task) {
@@ -42,6 +84,9 @@ if (!args.length || args[0] === '--help') {
   --recover [仓库目录]    仅接续有退出证明的原生成员
   --goal 任务号 [--line N] [--design] [--run]  多线须指定线号。--design 用共享设计师和该线 QA
   --run 任务号            接续原单，交互终端最长 30 分钟，非交互 8 分钟后返回 resume
+  --swarm 任务号 任务号…  合并跟随 2 至 5 条互不冲突的已有业务线
+  --wake                  附在 --run 或 --swarm 命令末尾，结束时唤醒当前 Alma 会话一次
+  --stalls                只读核对全队停滞，静默三分钟后核验席位
   --step 任务号           按原单提示本人领取、PM 核准或协调、验收后原 QA 核销退回缺陷
   --progress 任务号       只读核对该任务的领取、交付和独验进度
   --wait 任务号           等待本次执行或核准进展，最长 60 秒
@@ -80,21 +125,15 @@ if (!args.length || args[0] === '--help') {
     const design = action === '--goal' && args.includes('--design');
     if (design) args.splice(args.indexOf('--design'), 1);
     const target = args[1];
-    if (['--connect', '--recover', '--archive-empty', '--goal', '--run', '--step', '--add-member', '--research-budget', '--research'].includes(action)) {
+    const wake = ['--goal', '--run', '--swarm'].includes(action) && args.at(-1) === '--wake';
+    const thread = process.env.ALMA_THREAD_ID;
+    if (wake) {
+      args.pop();
+      check(thread && (action !== '--goal' || args[2] === '--run'), '仅可在当前 Alma 会话为 --run 或 --swarm 启用 --wake。');
+    }
+    if (['--connect', '--recover', '--archive-empty', '--goal', '--run', '--swarm', '--step', '--add-member', '--research-budget', '--research'].includes(action)) {
       check(!process.env.AGENTTEAM_SEAT && !process.env.HERDR_TASK_DB, '成员不能递归组队或派工，请沿原任务交接。');
-      const thread = process.env.ALMA_THREAD_ID;
-      if (thread) {
-        const { execFileSync } = await import('node:child_process');
-        const ref = `alma:${thread}`;
-        let status;
-        try {
-          status = JSON.parse(execFileSync('alma', ['lead', 'status', '--lead', ref, '--json'], {
-            encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'pipe'],
-          }));
-        } catch { throw new Error('AgentTeam · 无法核实当前 Alma Lead 模式，保留原项目，只查进度。'); }
-        check(status?.lead === null || status?.lead?.ref === ref && status.lead.active === false,
-          '请先确认当前 Alma 会话已关闭 Lead 自主派发。可用 --status 或 --progress 只读查看。');
-      }
+      if (thread) checkOrigin(thread, wake);
     }
     if (['--install', '--upgrade', '--pack', '--uninstall'].includes(action)) {
       check(action === '--pack' ? args.length === 2 && target : args.length === 1, '安装命令参数错误，请查看 --help。');
@@ -117,14 +156,18 @@ if (!args.length || args[0] === '--help') {
         }
         console.log(JSON.stringify(await projectCommand(action, undefined, undefined, undefined, budget)));
       }
-    } else if (['--goal', '--run', '--step', '--progress', '--wait', '--research'].includes(action)) {
+    } else if (['--goal', '--run', '--swarm', '--stalls', '--step', '--progress', '--wait', '--research'].includes(action)) {
       const start = action === '--goal' && args.length === 3 && args[2] === '--run';
       const submitting = action === '--goal' || action === '--research';
-      check((args.length === 2 || start) && (!submitting || !process.stdin.isTTY), '请指定任务号，目标从标准输入传入。');
+      if (action === '--stalls') check(args.length === 1 && !process.env.HERDR_TASK_DB, '请从项目用户入口查询全队状态。');
+      else if (action !== '--swarm') check((args.length === 2 || start) && (!submitting || !process.stdin.isTTY), '请指定任务号，目标从标准输入传入。');
       verify();
-      const { manual } = await import('./manual.mjs');
+      const { manual, swarm } = await import('./manual.mjs');
       const goal = submitting ? readFileSync(0, 'utf8').trim() : undefined;
-      console.log(JSON.stringify(await manual(start ? '--run' : action, target, goal, number, design)));
+      const result = action === '--swarm' ? await swarm(args.slice(1)) : await manual(start ? '--run' : action, target, goal, number, design);
+      if (wake) result.wake = await wakeOrigin(thread, result);
+      if (result.tasks?.some(task => task.next === 'error')) process.exitCode = 1;
+      console.log(JSON.stringify(result));
     } else if (['--status', '--doctor', '--connect', '--recover', '--archive-empty'].includes(action)) {
       check(args.length <= 2 && !target?.startsWith('--'), '仅接受一个目标仓库目录，只有初次接入可指定线数。');
       verify();
@@ -139,7 +182,9 @@ if (!args.length || args[0] === '--help') {
       check(!action.startsWith('--'), '未识别的命令，请查看 --help。');
       const { chooseStrategy } = await import(`${root}/task-runtime/lead.mjs`);
       const plan = chooseStrategy({ goal: args.join(' ') });
-      console.log(`${plan.mode}  ·  ${plan.reason}\n仅建议，未创建项目或派发工作。按建项时的固定线数复用成员，不另起线程。`);
+      const route = { Quick: '直接答复，不调用项目命令。', Swarm: '按方向独立取证，已授权且分线独立的原单用 --swarm 汇总。',
+        Project: '已授权的原单用 --run 接续，保留审批、独验与签收。' };
+      console.log(`${plan.mode}  ·  ${plan.reason}\n仅建议，未创建项目或派发工作。${route[plan.mode]}`);
     }
   } catch (error) {
     const message = error.message.startsWith('AgentTeam ·') ? error.message : error.code === 'EEXIST'

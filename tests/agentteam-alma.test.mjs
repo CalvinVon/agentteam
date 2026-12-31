@@ -245,6 +245,23 @@ test('progress and single-task dispatch avoid unrelated host inspection', t => {
   assert.equal(calls.filter(call => call === 'get developer').length, 2);
 });
 
+test('single-task dispatch refuses a held recipient or a mismatched native seat before sending', t => {
+  const f = localTeam(t), { store, dev } = f;
+  f.create();
+  const log = join(f.base, 'hc-calls');
+  f.env.HC_CALL_LOG = log;
+  const project = store.get('project', 'demo'), binding = store.get('native', 'demo:developer');
+  store.put('project', 'demo', { ...project, member_holds: [{ member: dev }] });
+  assert.match(f.invoke(entry, '--step', 'job').stderr, /收件人或任务已变化/);
+  store.put('project', 'demo', project);
+  for (const change of [{ role: 'tester' }, { address: 'another' }]) {
+    store.put('native', 'demo:developer', { ...binding, member: { ...dev, ...change } });
+    assert.match(f.invoke(entry, '--step', 'job').stderr, /收件人或任务已变化/);
+  }
+  assert.doesNotMatch(readFileSync(log, 'utf8'), /^send /m);
+  store.put('native', 'demo:developer', binding);
+  assert.equal(f.run('--step', 'job').notice, 'requested');
+});
 test('seats cannot create a nested team even in a fresh repository', t => {
   const f = workspace(t);
   for (const role of ['pm', 'developer', 'tester']) {
@@ -728,6 +745,132 @@ test('a combined goal cannot start a different existing job or replay an unconfi
   assert.equal(f.task().runs.length, 0);
 });
 
+test('wake targets only the requesting Alma thread once and preserves an unknown result', async t => {
+  const f = localTeam(t);
+  f.create();
+  assert.notEqual(f.invoke(entry, '--run', 'job', '--wake').status, 0);
+  const log = join(f.base, 'wake-log');
+  f.env.ALMA_THREAD_ID = 'origin';
+  writeFileSync(join(f.base, 'alma'), `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === 'lead') console.log(JSON.stringify({lead:{ref:'alma:origin', active:false}}));
+else if (args[0] === 'thread' && args[1] === 'info') console.log(JSON.stringify({id:args[2]}));
+else { require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args)+'\\n'); process.exit(1); }
+`, { mode: 0o700 });
+  const watcher = watch(f.state, (_, file) => {
+    if (!file?.endsWith('.manual.receipt')) return;
+    watcher.close();
+    f.call(f.pm, 'cancel', { task_id: 'job', expected_revision: f.task().revision });
+  });
+  t.after(() => watcher.close());
+  const result = await f.launch('--run', 'job', '--wake');
+  assert.equal(result.next, 'cancelled');
+  assert.equal(result.wake, 'unknown');
+  assert.equal(f.run('--run', 'job', '--wake').wake, 'unknown');
+  const calls = readFileSync(log, 'utf8').trim().split('\n').map(s => JSON.parse(s));
+  assert.deepEqual(calls.map(c => c.slice(0, 3)), [['thread','send','origin']]);
+  assert.match(calls[0][3], /job.*cancelled/);
+  assert.doesNotMatch(calls[0][3], /compute|sum|correct total/);
+});
+
+test('failed final origin check preserves the cancellation result and never sends', t => {
+  const f = localTeam(t);
+  f.create();
+  f.call(f.pm, 'cancel', { task_id: 'job', expected_revision: 1 });
+  f.env.ALMA_THREAD_ID = 'origin';
+  const log = join(f.base, 'final-check');
+  writeFileSync(join(f.base, 'alma'), `#!${process.execPath}
+const fs = require('node:fs'), log = ${JSON.stringify(log)};
+if (process.argv[2] === 'lead') console.log(JSON.stringify({lead:{ref:'alma:origin',active:fs.existsSync(log)}}));
+else { fs.appendFileSync(log,process.argv[3]+'\\n'); console.log(JSON.stringify({id:'origin'})); }
+`, { mode: 0o700 });
+  const result = f.run('--run', 'job', '--wake');
+  assert.equal(result.next, 'cancelled');
+  assert.equal(result.wake, 'unknown');
+  assert.doesNotMatch(readFileSync(log,'utf8'), /send/);
+});
+
+test('swarm retains the other line result on host failure and exits nonzero', t => {
+  const f = lineWork(t);
+  f.create('a', 1); f.create('b', 2);
+  f.call(f.pm, 'cancel', { task_id: 'b', expected_revision: 1 });
+  writeFileSync(join(f.base, 'hc'), `#!${process.execPath}\nprocess.exit(1);`);
+  const result = f.invoke(entry, '--swarm', 'a', 'b');
+  assert.equal(result.status, 1);
+  assert.deepEqual(JSON.parse(result.stdout).tasks.map(t => t.next), ['error', 'cancelled']);
+});
+
+test('swarm rejects colliding paths and same-line tasks before sending any notice', t => {
+  const f = lineWork(t);
+  f.create('a', 1); f.create('b', 2, 'a.txt'); f.create('c', 1);
+  for (const other of ['a','b','c','absent']) {
+    assert.notEqual(f.invoke(entry, '--swarm', 'a', other).status, 0);
+  }
+  assert.equal(readdirSync(f.state).filter(name => name.endsWith('.manual')).length, 0);
+});
+
+test('one swarm follows independent lines, reports each outcome and does not redispatch', async t => {
+  const f = lineWork(t);
+  f.create('a', 1); f.create('b', 2);
+  const notices = new Set();
+  const watcher = watch(f.state, (_, file) => {
+    if (!file?.endsWith('.manual.receipt') || notices.has(file)) return;
+    notices.add(file);
+    if (notices.size === 2) for (const task_id of ['a','b']) f.call(f.pm, 'cancel', { task_id, expected_revision: 1 });
+  });
+  t.after(() => watcher.close());
+  f.env.ALMA_THREAD_ID = 'origin';
+  const log = join(f.base, 'wake');
+  writeFileSync(join(f.base, 'alma'), `#!${process.execPath}
+const args = process.argv.slice(2);
+if (args[0] === 'lead') console.log(JSON.stringify({lead:null}));
+else if (args[1] === 'info') console.log(JSON.stringify({id:'origin'}));
+else if (args[1] === 'send' && args[2] === 'origin') require('node:fs').appendFileSync(${JSON.stringify(log)},args[3]+'\\n');
+else process.exit(1);
+`, { mode: 0o700 });
+  const result = await f.launch('--swarm', 'a', 'b', '--wake');
+  assert.deepEqual(result.tasks.map(r => [r.task_id, r.next]), [['a','cancelled'],['b','cancelled']]);
+  assert.equal(result.wake, 'sent');
+  assert.equal(f.run('--swarm', 'b', 'a', '--wake').wake, 'already_sent');
+  assert.match(readFileSync(log, 'utf8').trim(), /^AgentTeam .*a r2 cancelled.*b r2 cancelled.*$/);
+  assert.equal(notices.size, 2);
+  assert.equal(f.run('--stalls').state, 'clear');
+});
+
+test('stall detection distinguishes a quiet team from a busy member or an active run', t => {
+  const f = lineWork(t);
+  f.create('a', 1); f.create('b', 2);
+  assert.equal(f.run('--stalls').state, 'recent');
+  const old = Date.now() - 240000;
+  f.store.db.prepare(`UPDATE events SET body=json_set(body,'$.occurred_at',?)`).run(old);
+  f.store.db.prepare(`UPDATE records SET body=json_set(body,'$.occurred_at',?) WHERE kind='native-event'`).run(old);
+  const report = f.run('--stalls');
+  assert.equal(report.state, 'stalled');
+  assert.deepEqual(report.tasks.map(r => [r.task_id,r.next_owner]), [['a','developer-1'],['b','developer-2']]);
+  writeFileSync(join(f.base,'busy'), 'tester-2');
+  assert.equal(f.run('--stalls').state, 'busy');
+  rmSync(join(f.base,'busy'));
+  const project = f.store.get('project', 'demo');
+  f.store.put('project', 'demo', { ...project, member_holds: [{ member: f.qa }] });
+  assert.equal(f.run('--stalls').state, 'unknown');
+  f.store.put('project', 'demo', project);
+  const binding = f.store.get('native', 'demo:tester-2');
+  f.store.put('native', 'demo:tester-2', { ...binding, member: { ...binding.member, role: 'developer' } });
+  assert.equal(f.run('--stalls').state, 'unknown');
+  f.store.put('native', 'demo:tester-2', binding);
+  const approval = { project_id: 'demo', task_id: 'b', state: 'pending', control_epoch: 0, parent: f.pm };
+  f.store.put('input-approval', 'batch', { ...approval, expires_at: Date.now() + 60000 });
+  assert.equal(f.run('--stalls').state, 'waiting');
+  f.store.put('input-approval', 'batch', { ...approval, expires_at: old });
+  assert.equal(f.run('--stalls').state, 'stalled');
+  const delivery = { project_id: 'demo', task_id: 'b', category: 'necessary', delivery_id: 'unknown',
+    recipient: f.dev, action: 'coordinate_work', revision: f.task('b').revision };
+  f.store.put('delivery', delivery.delivery_id, { ...delivery, state: 'unknown' });
+  assert.equal(f.run('--stalls').state, 'unknown');
+  f.store.put('delivery', delivery.delivery_id, { ...delivery, state: 'superseded' });
+  f.claim('a', f.project.members[1]);
+  assert.notEqual(f.run('--stalls').state, 'stalled');
+});
 test('a control change while waiting ends this run without claiming or sending another notice', async t => {
   const f = localTeam(t);
   f.create();

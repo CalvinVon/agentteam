@@ -95,7 +95,8 @@ export function snapshot(store, project, now, latest = new Map()) {
       && (!native || sameIdentity(native.member, m) && native.connected);
   }).map(m => m.address));
   const deliveries = Map.groupBy(store.all('delivery').filter(d => d.project_id === id && d.category === 'necessary'), d => d.task_id);
-  const approvals = new Set(store.all('input-approval').filter(a => a.project_id === id && a.state === 'pending').map(a => a.task_id));
+  const approvals = new Set(store.all('input-approval').filter(a => a.project_id === id && a.state === 'pending'
+    && a.control_epoch === project.control_epoch && a.expires_at > now && sameIdentity(a.parent, project.parent)).map(a => a.task_id));
   const rows = tasks.map(task => {
     const { task_id, owner, reviewer, responsible, revision } = task;
     const run = task.runs.find(r => r.run_id === task.current_run_id);

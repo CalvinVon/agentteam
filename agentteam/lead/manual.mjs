@@ -6,8 +6,75 @@ import { join } from 'node:path';
 import { check, root } from './install.mjs';
 import { hc, projectContext, projectFor, save } from './project.mjs';
 
-const { TaskStore, sameIdentity, sameSessionLineage, validFixedRoster } = await import(join(root, 'task-runtime/store.mjs'));
+const { TaskStore, sameIdentity, sameSessionLineage, seatKey, validFixedRoster } = await import(join(root, 'task-runtime/store.mjs'));
 const { CoreHost } = await import(join(root, 'task-runtime/hosts.mjs'));
+const { snapshot } = await import(join(root, 'task-runtime/board.mjs'));
+const quietMs = 180000;
+const taskId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/;
+
+// A quiet task alone says nothing about the other lines. Inspect hosts only after project-wide silence.
+async function teamState(store, project, host) {
+  const version = store.db.prepare('PRAGMA data_version');
+  const before = version.get().data_version;
+  const open = new Set(store.db.prepare(`SELECT json_extract(body,'$.task_ids[0]') AS task FROM records
+    WHERE kind='issue' AND json_extract(body,'$.project_id')=? AND json_extract(body,'$.observation_kind')='review_failure'
+    AND json_extract(body,'$.type')='defect' AND json_extract(body,'$.state') IN ('open','review')
+    AND json_array_length(body,'$.task_ids')=1`).all(project.project_id).map(row => row.task));
+  const rows = snapshot(store, project, Date.now()).filter(row => {
+    if (row.state === 'done' && open.has(row.task_id)) {
+      row.state = 'review_defects'; row.next_owner = row.reviewer;
+    }
+    return !['done', 'cancelled'].includes(row.state);
+  });
+  if (!rows.length) return { state: 'clear' };
+  const tasks = rows.map(({ task_id, revision, state, next_owner, reason }) => ({ task_id, revision, state, next_owner, reason }));
+  if (rows.every(row => row.reason === 'cycle')) return { state: 'stalled', reason: 'cycle', tasks };
+  if (rows.some(row => row.state === 'unknown' || row.reason === 'unavailable')) return { state: 'unknown', tasks };
+  if (rows.some(row => ['awaiting_approval', 'awaiting_receipt'].includes(row.state))) return { state: 'waiting', tasks };
+  const { last } = store.db.prepare(`SELECT max(at) AS last FROM (
+    SELECT json_extract(body,'$.occurred_at') AS at FROM events WHERE json_extract(body,'$.project_id')=?
+    UNION ALL SELECT json_extract(body,'$.occurred_at') FROM records WHERE kind='native-event' AND json_extract(body,'$.project_id')=?
+  )`).get(project.project_id, project.project_id);
+  if (!last || Date.now() - last < quietMs) return { state: 'recent' };
+  for (const member of project.members) {
+    const binding = store.get('native', `${project.project_id}:${member.address}`);
+    if (!binding?.connected || !sameIdentity(binding.member, member) || seatKey(binding.member) !== seatKey(member)
+      || project.member_holds?.some(h => sameIdentity(h.member, member))) return { state: 'unknown', tasks };
+  }
+  const seats = await Promise.all(project.members.map(member => host.inspect(member, project).catch(() => null)));
+  if (before !== version.get().data_version) return { state: 'recent' };
+  if (seats.some((seat, i) => !seat?.valid || !seat.terminal_valid || seat.transport !== 'native'
+    || seat.source.address !== project.members[i].address)) return { state: 'unknown' };
+  if (rows.some(row => row.state === 'executing')) return { state: 'busy' };
+  if (seats.some(seat => !['idle', 'done'].includes(seat.state))) return { state: 'busy' };
+  return { state: 'stalled', reason: 'idle', tasks };
+}
+
+export async function swarm(ids) {
+  check(ids.length >= 2 && ids.length <= 5 && ids.every(id => taskId.test(id)) && new Set(ids).size === ids.length,
+    '请指定 2 至 5 个互不重复的已授权任务号。');
+  const ctx = projectFor(), view = projectContext(ctx);
+  check(view.lines >= ids.length && !view.paused && !view.enabled, '请核对项目编制及人工派发状态。');
+  const store = TaskStore.openExisting(ctx.db);
+  try {
+    store.db.exec('PRAGMA query_only=ON; BEGIN');
+    const project = store.get('project', ctx.project_id);
+    const tasks = ids.map(id => store.get('task', id));
+    check(project.revision === view.revision && tasks.every(task => task?.project_id === ctx.project_id && task.line && task.resources)
+      && new Set(tasks.map(t => t.line)).size === ids.length && new Set(tasks.map(t => t.owner)).size === ids.length,
+      '仅能并行推进不同线、不同负责人的已有原单。');
+    check(!tasks.some((t, i) => tasks.slice(0, i).some(other => store.resourcesOverlap(store.resourceList(t), store.resourceList(other))))
+      && !project.graph?.edges.some(e => ids.includes(e.from) && ids.includes(e.to)), '写入范围交叉或存在依赖，须按原单顺序推进。');
+  } finally { store.close(); }
+  const results = await Promise.allSettled(ids.map(id => followTask(ctx, view, '--run', id)));
+  const tasks = results.map((result, i) => {
+    if (result.status === 'fulfilled') return result.value;
+    const error = result.reason;
+    if (error.message.startsWith('AgentTeam ·')) return { task_id: ids[i], next: 'reconcile', reason: error.message };
+    return { task_id: ids[i], next: 'error', code: error.code ?? 'runtime' };
+  });
+  return { mode: 'Swarm', tasks };
+}
 
 function started(receipt) {
   return receipt?.started === true && receipt.outcome !== 'not_sent' && receipt.status !== 'not_sent';
@@ -53,18 +120,24 @@ function waitForChange(database, until, changed, busy, dataVersion) {
       feed.stdout.on('data', () => inspect(false, true));
       feed.once('error', error => finish(false, error));
       feed.once('close', () => finish(false));
+      // The member may have finished between inspection and subscription.
+      feed.once('spawn', () => inspect(false, true));
     }
     schedule();
   });
 }
 
 export async function manual(action, id, goal, requestedLine, design = false) {
+  check((action === '--stalls' || id && taskId.test(id)) && !process.env.AGENTTEAM_SEAT, '请从项目用户入口使用稳定的任务号。');
+  const ctx = projectFor();
+  return followTask(ctx, projectContext(ctx), action, id, goal, requestedLine, design);
+}
+
+async function followTask(ctx, view, action, id, goal, requestedLine, design = false) {
   const research = action === '--research';
-  check(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$/.test(id) && !process.env.AGENTTEAM_SEAT, '请从项目用户入口使用稳定的任务号。');
   // Alma stops a silent tool after 600 s. Yield a resumable result before the host cuts the stream.
   const follow = action === '--run';
   const deadline = Date.now() + (follow ? (process.stdout.isTTY ? 30 : 8) : 1) * 60000;
-  const ctx = projectFor(), view = projectContext(ctx);
   check(view.mode === 'live' && !view.enabled && !view.paused, '请先核对原项目编制及人工派发状态。');
   if (goal !== undefined && !research) check(requestedLine === undefined ? view.lines === 1 : requestedLine <= view.lines,
     `请用 --line 指定项目中已有的线号（1 至 ${view.lines}）。`);
@@ -73,7 +146,8 @@ export async function manual(action, id, goal, requestedLine, design = false) {
     store.db.exec('PRAGMA query_only=ON');
     const project = store.get('project', ctx.project_id), host = new CoreHost(store);
     check(validFixedRoster(project) && !project.file_access
-      && project.revision === view.revision && !project.paused && !project.enabled, '项目或控制权已变化。');
+      && project.revision === view.revision && project.control_epoch === view.control_epoch && !project.paused && !project.enabled, '项目或控制权已变化。');
+    if (action === '--stalls') return await teamState(store, project, host);
     const task = () => {
       if (research) return null;
       const value = store.get('task', id);
@@ -105,11 +179,11 @@ export async function manual(action, id, goal, requestedLine, design = false) {
         '原建单通知的业务线不一致或职责已变，保留原任务。');
       requestedLine = prior.line; design = !!prior.design;
     }
-    const line = task()?.line ?? requestedLine, needsDesigner = task()?.design ?? design;
-    check(!needsDesigner || project.designer, '尚未授权共享设计师。');
-    const controlsChanged = () => {
+    check(!(task()?.design ?? design) || project.designer, '尚未授权共享设计师。');
+    const controlsChanged = member => {
       const p = store.get('project', ctx.project_id);
-      return p.revision !== project.revision || p.control_epoch !== project.control_epoch || p.enabled || p.paused;
+      return p.revision !== project.revision || p.control_epoch !== project.control_epoch || p.enabled || p.paused
+        || member && p.member_holds?.some(h => sameIdentity(h.member, member));
     };
     const stop = next => follow ? { ...summary(), next } : summary();
     if (research) {
@@ -173,10 +247,17 @@ export async function manual(action, id, goal, requestedLine, design = false) {
           }
         } else if (!follow) return { ...summary(), notice: 'already_requested' };
       } else if (action === '--step') return summary();
-      const until = Math.min(deadline, approval?.expires_at ?? approved?.expires_at ?? Infinity, active ? Infinity : Date.now() + 180000);
+      const until = Math.min(deadline, approval?.expires_at ?? approved?.expires_at ?? Infinity, Date.now() + quietMs);
       const woke = await waitForChange(ctx.db, until, changed, busy, dataVersion);
       if (!follow) return summary();
-      if (!woke) return stop(Date.now() >= deadline ? 'resume' : 'inspect');
+      if (!woke) {
+        if (Date.now() >= deadline) return stop('resume');
+        if (until === approval?.expires_at || until === approved?.expires_at) return stop('reconcile');
+        const team = await teamState(store, project, host);
+        if (changed()) continue;
+        if (team.state === 'stalled') return { ...stop('stalled'), team };
+        if (!active || team.state === 'unknown') return stop('inspect');
+      }
     }
 
     async function notify(t, approval, closing, phase, stamp) {
@@ -244,19 +325,19 @@ export async function manual(action, id, goal, requestedLine, design = false) {
         if ((project.lines || project.designer) && !last && project.graph?.edges.some(e => e.to === id) && !deliveries.some(d => d.action === 'graph_input'))
           return { ...summary(), next: 'wait_dependency' };
         if ((project.lines || project.designer) && store.reservationConflict(t, project.project_id)) return { ...summary(), next: 'wait_resource' };
-        let instruction = '首次工作，无交接号，不填 pull 和 delivery_id。';
+        let instruction = '首次工作用 show 核对当前任务，无交接号，不填 pull 和 delivery_id。';
         if (last || deliveries.length) {
           const [d] = deliveries;
           check(deliveries.length === 1 && (review ? d.action === 'review' : ['repair','coordinate_work','graph_input','dependency_resolved'].includes(d.action)) && store.pullCurrent(project, t, d, member),
             '未找到可由本人主动领取的唯一原交接，请核对原单。');
-          const version = d.action === 'graph_input' ? '领取后核对本次 run.resolved_inputs 中的上游版本和证据' : `版本 ${d.version}`;
-          instruction = `请用 show {"own_deliveries":true} 核对 ${d.action} 原单 ${d.delivery_id}，${version}。等待和领取都带 pull:true 和原 delivery_id。`;
+          const version = d.action === 'graph_input' ? '领取后核对回执 resolved_inputs 中的上游版本和证据' : `版本 ${d.version}`;
+          instruction = `一次 show {"task_id":"${id}","handoff":true} 核对 task 和 own_deliveries 中的 ${d.action} 原单 ${d.delivery_id}，${version}。若旧版仅返回任务，再查 show {"own_deliveries":true}。等待和领取都带 pull:true 和原 delivery_id。`;
           if (d.state === 'claimed') instruction += '原评审回合已自然结束但未登记结论。本次凭 resume_run_id 指向的原记录、同一交接号和新批准接续。';
           if (d.action === 'dependency_resolved' && t.questions?.length) instruction += '先核对原答复和材料，按决定传 resume_check，依据变化时停下交总监。';
         }
-        const outcome = review ? '核对 review_binding.matches_request 和 version，领取后列表移除原单属正常。若合同授权 python-test，先用 task_check 逐文件实跑同版用例，再核源码。review 传同一 version、evidence、covered（逐字列已验条款）、result。证据区分实跑与只读推演，完整通过才 pass，否则 fail 写清复现与返修依据'
+        const outcome = review ? '核对 review_binding.matches_request 和 version，领取后列表移除原单属正常。若合同授权 python-test，先用 task_check 逐文件实跑同版用例，再核源码。review 传同一 version、evidence（非空字符串）、covered（逐字列出已验 acceptance 原文的数组）、result。证据区分实跑与只读推演，完整通过才 pass，否则 fail 写清复现与返修依据'
           : '按合同先定位必要文件和行段，合并独立读取。自检后 deliver 传唯一 version、artifact（合同内逐版独立保留的真实文件路径）、check、remaining。remaining 只列合同内未完成事项，全部完成填 []。合同外未测范围写入 check 和证据文件。返修保留原版';
-        message = `${key}，修订 ${t.revision}。本人用 task_runtime show 核对当前任务。${instruction}先 input-await 加 timeout_ms:180000 等 PM 核准，再 claim 带返回的 approval_id 和新 revision。`
+        message = `${key}，修订 ${t.revision}。本人用 task_runtime，${instruction}先 input-await 加 timeout_ms:180000 等 PM 核准，再 claim 带返回的 approval_id 和新 revision。`
           + `两次均传 task_id、control_epoch、expected_revision。领取后本回合按合同${outcome}。提交时带 task_id、control_epoch、最新 expected_revision、本人 run_id。输入变化或效果不明先对账。`;
       }
       if (!project.lines && !project.designer && !research) return send(member, message, t, approval, phase, stamp);
@@ -287,9 +368,11 @@ export async function manual(action, id, goal, requestedLine, design = false) {
       check(target.valid && target.terminal_valid && target.transport === 'native' && member.harness === 'omp'
         && target.source.address === member.address && !store.rpcBinding(project, member), '本人原生通道不可用，保留原单。');
       const current = hc('get', member.address);
+      const binding = store.get('native', `${ctx.project_id}:${member.address}`);
       check(current.state === 'live' && current.created_ms === member.created_ms && current.status?.state === target.state
-        && current.foreground?.pid === store.get('native', `${ctx.project_id}:${member.address}`).pid
-        && !controlsChanged() && task()?.revision === t?.revision && pending()?.approval_id === approval?.approval_id,
+        && binding?.connected && sameIdentity(binding.member, member) && seatKey(binding.member) === seatKey(member)
+        && current.foreground?.pid === binding.pid && !controlsChanged(member)
+        && task()?.revision === t?.revision && pending()?.approval_id === approval?.approval_id,
         '收件人或任务已变化，请先核对当前状态。');
       if (!['idle','done'].includes(target.state)) return { ...summary(), waiting_for: member.role, waiting_line: member.line, host: target.state };
       if (follow && Date.now() >= deadline) return { ...summary(), next: 'resume' };

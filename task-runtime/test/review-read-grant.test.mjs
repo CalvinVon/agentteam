@@ -27,7 +27,7 @@ function setup(t, { version = 2, mode = 'live' } = {}) {
   writeFileSync(join(repo, 'inputs/private.txt'), 'not approved');
   const project = () => s.get('project', project_id), task = () => s.get('task', task_id);
   const native = actor => ({ actor, native_session_id: actor.session_id, native_pid: process.pid });
-  const call = (command, actor, fields = {}) => s.execute(command, { ...native(actor), project_id, control_epoch: 0,
+  const call = (command, actor, fields = {}) => s.execute(command, { ...native(actor), project_id, control_epoch: project()?.control_epoch ?? 0,
     operation_id: 'op-' + seq++, ...fields });
   const change = (command, actor, fields) => call(command, actor, { task_id, expected_revision: task().revision, ...fields });
   const show = (actor, fields) => readTask(s, project(), 'show', { ...native(actor), project_id, ...fields });
@@ -36,6 +36,7 @@ function setup(t, { version = 2, mode = 'live' } = {}) {
     text: 'Process the current task', input_source: 'synthetic:callback' });
   const request = (actor, delivery_id) => change('input-await', actor, { timeout_ms: 60000, ...(delivery_id ? { pull: true, delivery_id } : {}) });
   const approve = ({ approval_id }) => {
+    const pm = project().parent;
     const input_audit_id = 'inputs-' + seq++, pending_audit_id = 'pending-' + seq++;
     for (const [audit, operation_id] of [['inputs', input_audit_id], ['pending', pending_audit_id]])
       show(pm, { audit, operation_id, purpose: 'verify exact batch' });
@@ -140,6 +141,72 @@ test('rev32 / defect rev6: parent interruption, new approval and same QA reviewi
   assert.equal(f.s.get('issue', issue_id).state, 'review');
   assert.throws(() => f.gate(), /active_run/);
   assert.throws(() => f.grant(), /terminal/);
+});
+
+function resumeSeat(f, role) {
+  const project = f.project(), previous = project.members.find(m => m.role === role);
+  const member = { ...previous, address: `${role}-${project.revision}`, created_ms: previous.created_ms + 10 };
+  const pm = role === 'pm', parent = pm ? member : project.parent;
+  const proof = { previous, member, old_state: 'finished', native_pid: process.pid, session_file: join(f.repo, `${role}.jsonl`),
+    kind: pm ? 'same-session-parent-exit' : 'same-session-member-exit' };
+  f.call(pm ? 'restore-parent' : 'rebind', parent, { parent, expected_revision: project.revision, source: 'herdr:verified-omp-resume',
+    members: project.members.map(m => m === previous ? member : m), replacements: [{ from: previous.address, to: member.address }],
+    ...(pm ? { recovery_proof: proof } : { scope: 'member', replacement_proof: proof }) });
+  f.call('native', member, { kind: 'session_start', session_file: proof.session_file, source: 'fixture:resumed' });
+  return member;
+}
+
+for (const result of ['pass', 'fail']) test(`cross-epoch v5 grant: original QA can ${result} without replaying the held delivery`, t => {
+  const f = setup(t, { version: 5 });
+  resumeSeat(f, 'tester');
+  resumeSeat(f, 'pm');
+  const dev = resumeSeat(f, 'developer'), qa = resumeSeat(f, 'tester');
+  resumeSeat(f, 'pm');
+  const before = f.task(), epoch = f.project().control_epoch, issue_revision = f.s.get('issue', f.issue_id).revision;
+  const old = f.s.get('delivery', f.old.delivery_id);
+  assert.equal(old.state, 'held');
+  assert.equal(old.attempt, 0);
+  assert.equal(old.control_epoch, 0);
+  assert.deepEqual(old.rebound_recipient, qa);
+  assert.deepEqual(f.inbox(qa), []);
+  assert.throws(() => f.grant({ control_epoch: 0, issue_revision }, f.project().parent), /epoch_conflict/);
+  const grant = f.grant({ issue_revision }, f.project().parent);
+  f.reopen();
+  assert.equal(grant.control_epoch, epoch);
+  assert.equal(grant.replaces, old.delivery_id);
+  assert.notEqual(grant.delivery_id, old.delivery_id);
+  assert.deepEqual(f.inbox(qa).map(d => d.delivery_id), [grant.delivery_id]);
+  assert.throws(() => f.request(qa, old.delivery_id), /delivery_required/);
+  assert.throws(() => f.change('claim', qa, { pull: true, delivery_id: grant.delivery_id }), /stale_delivery/);
+  const current = f.claim(qa, grant.delivery_id);
+  assert.equal(current.runs.at(-1).control_epoch, epoch);
+  assert.deepEqual(f.gate('task_check', qa).review_read_paths, f.paths);
+  const reviewed = f.change('review', qa, { run_id: current.current_run_id, version: 'v5', result, covered: ['R1'], evidence: 'fixture:verified' });
+  assert.deepEqual(reviewed.runs.slice(0, -1), before.runs);
+  assert.deepEqual(reviewed.artifacts, before.artifacts);
+  assert.deepEqual(reviewed.reviews.at(-1).reviewer, qa);
+  assert.deepEqual(f.s.get('delivery', old.delivery_id), { ...old, state: 'superseded', replaced_by: grant.delivery_id });
+  if (result === 'pass') return assert.equal(reviewed.state, 'done');
+  const [repair] = f.inbox(dev);
+  assert.equal(repair?.action, 'repair');
+  f.claim(dev, repair.delivery_id);
+  assert.equal(f.gate('task_shell', dev).review_read_paths, undefined);
+});
+
+test('a control change fences both ordinary and previously granted deliveries until a fresh grant', t => {
+  const f = setup(t);
+  const advance = () => f.call('disable', f.pm, { expected_revision: f.project().revision, source: 'fixture:disable' });
+  const prior = f.s.get('delivery', f.old.delivery_id);
+  const project = advance();
+  assert.equal(f.s.pullCurrent(project, f.task(), { ...prior, control_epoch: project.control_epoch }, f.qa), false);
+  const first = f.grant();
+  advance();
+  assert.deepEqual(f.inbox(), []);
+  f.prompt(f.qa);
+  assert.throws(() => f.request(f.qa, first.delivery_id), /stale_delivery/);
+  const next = f.grant();
+  assert.equal(next.replaces, first.delivery_id);
+  assert.deepEqual(f.inbox().map(d => d.delivery_id), [next.delivery_id]);
 });
 
 test('stale approval snapshots close without authorizing the replacement or deleting historical evidence', t => {

@@ -15,6 +15,7 @@
 | 申请与调度 | `research-request` 传 `topic`、`question`、`control_epoch`、`expected_revision:0`。研发或设计师附本人当前 `task_id`、`run_id`。总监用 `show` 传 `research:true` 查额度和待办，按课题查看问题。`research-run` 传 `topic`、课题 `expected_revision`、`control_epoch`、额度 `budget_revision`、`sources` 编号数组、`tokens`、`seconds`、`cost_minor`。 |
 | 核证与召回 | 总监 `research-review` 传 `topic`、本版 `run_id`、`expected_revision`、`control_epoch`、`result` 取 `accept` 或 `reject`、`evidence`。`show` 传 `research:true` 和 `keyword` 检索，按 `topic` 阅读。 |
 | 独立验收 | `review` |
+| 同版补充验收只读文件 | 原主控恢复后先核对 `show`、`issue-show` 和旧交接。跨代暂挂且从未发送的原单由当前主控用 `review-read-grant` 指明当前控制代次、任务修订、原版本、缺陷及修订、逐文件 `paths`。原 QA 仅凭新 `delivery_id` 在新输入回合以 `pull:true` 申请审批，主控完成双审计并批准后再 `claim`。只对该次 `task_check` 增读，不重发旧交接。 |
 | 登记依赖或等待 | `wait`、`satisfy` |
 | 记录产品决定 | `decision-submit`、`decision-consume` |
 | 处理返修和异常 | 失败 `review` 生成的返修交接、`redeliver`、`exception-list`、`coordinate` |

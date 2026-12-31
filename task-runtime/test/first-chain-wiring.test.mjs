@@ -1717,10 +1717,13 @@ test('OMP review-read-grant: p0 原 QA 重领 v5 后 task_check 仅增读四个�
   }, 'read,task_check');
   assert.ok(parent.tools.task_runtime.parameters.command.includes('review-read-grant'));
   // 合成依赖与测试入口分目录。授权的 .py 也只能作为数据读取。
-  const paths = ['inputs/network.py', 'inputs/nodes.json', 'inputs/edges.json', 'inputs/样本 4.txt'];
+  const paths = ['skills/video-to-3d/scripts/check_map.py', 'skills/video-to-3d/assets/catalog.json',
+    'skills/video-to-3d/assets/materials.json', 'skills/video-to-3d/assets/profiles.json'];
   mkdirSync(join(dir, dirname(entry)), { recursive: true });
-  mkdirSync(join(dir, 'inputs'));
-  for (const path of [...paths, 'inputs/network.py.bak']) writeFileSync(join(dir, path), path);
+  for (const path of [...paths, paths[0] + '.bak']) {
+    mkdirSync(join(dir, dirname(path)), { recursive: true });
+    writeFileSync(join(dir, path), path);
+  }
   const script = `from pathlib import Path
 paths = ${JSON.stringify(paths)}
 readable = []
@@ -1731,10 +1734,10 @@ for name in paths:
     readable.append(name)
 print("readable", len(readable))
 assert readable == paths
-try: list(Path('inputs').iterdir())
+try: list(Path(paths[1]).parent.iterdir())
 except PermissionError: pass
 else: raise AssertionError('directory listing')
-for name, mode in [('inputs/network.py.bak', 'r'), ('test/video-to-3d/new.py', 'x')] + [(p, 'r+') for p in paths]:
+for name, mode in [(paths[0] + '.bak', 'r'), ('test/video-to-3d/new.py', 'x')] + [(p, 'r+') for p in paths]:
     try: open(name, mode)
     except PermissionError: continue
     raise AssertionError((name, mode))
@@ -1774,6 +1777,8 @@ print("directory, sibling and writes denied")
   await assert.rejects(qa.run('review-read-grant', { ...request, actor: f.pm, native_session_id: f.pm.session_id }), /role/);
   await assert.rejects(parent.run('review-read-grant', { ...request, version: 'v4' }), /stale_version/);
   await assert.rejects(parent.run('review-read-grant', { ...request, issue_revision: 5 }), /issue_conflict/);
+  const paused = await parent.run('pause', { expected_revision: f.s.get('project', 'project').revision, source: 'synthetic:pause' });
+  await parent.run('resume', { expected_revision: paused.revision, source: 'synthetic:resume' });
   const grant = await parent.run('review-read-grant', request);
   assert.equal(grant.replaces, review.review_binding.delivery_id);
   assert.notEqual(grant.delivery_id, grant.replaces);

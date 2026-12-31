@@ -1055,6 +1055,8 @@ export class TaskStore {
     const resume = delivery?.action === 'dependency_resolved', coordinated = delivery?.action === 'coordinate_work';
     const graph = delivery?.action === 'graph_input' && fixedTeam(project) && (project.lines > 1 || project.designer);
     const retry = delivery?.action === 'review' && delivery.state === 'claimed';
+    // The new grant belongs to this epoch. Its predecessor is evidence, not a run being resumed.
+    const grantedReview = delivery?.action === 'review' && delivery.review_read_grant;
     if (retry) {
       const stop = last?.settlement && this.get('native-event', last.settlement.event_id);
       const held = this.get('reservation', `${project.project_id}:${task?.task_id}`);
@@ -1083,7 +1085,8 @@ export class TaskStore {
       && !project.member_holds?.some(row => sameIdentity(row.member, actor))
       && task?.project_id === project.project_id && task.task_id === delivery.task_id && task.owner !== task.reviewer
       && completeContract(task.contract) && delivery.contract_digest === task.contract.digest && delivery.contract_version === task.contract.version
-      && (graph && !workRun ? !last && !task.current_run_id : last && last.run_id === task.current_run_id && (retry || last.control_epoch === project.control_epoch))
+      && (graph && !workRun ? !last && !task.current_run_id : last && last.run_id === task.current_run_id
+        && (retry || last.control_epoch === project.control_epoch || grantedReview && last.control_epoch < project.control_epoch))
       && !this.waitingOn(task) && !task.constraints.some(c => c.active && c.denied_actions?.includes(delivery.action === 'review' ? 'review' : 'work'))
       && !task.runs.some(r => r !== workRun && r.state === 'running' || r.state === 'unknown' || this.unsettledReason(r))
       && !this.rpcResourceHold(task.task_id) && !this.reservationConflict(task, project.project_id)
@@ -1129,9 +1132,9 @@ export class TaskStore {
       || artifact.contract_version !== task.contract.version) return false;
     if (!repair) {
       if (task.state !== 'review' || actor.role !== 'tester' || task.reviewer !== actor.address) return false;
-      if (task.review_read_delivery_id || delivery.review_read_grant) {
+      if (task.review_read_delivery_id || grantedReview) {
         this.reviewReadPaths(project, task, delivery, actor);
-        return retry || last.run_id === delivery.review_read_grant.previous_run_id;
+        return retry || last.run_id === grantedReview.previous_run_id;
       }
       if (retry) { verifyArtifact(task, artifact); return true; }
       return last.purpose === 'work' && last.state === 'completed' && last.member.harness === 'omp'
@@ -1148,8 +1151,9 @@ export class TaskStore {
         ? review.previous_run_id === previousClaim.run_id && review.recovery_from === previousClaim.run_id
           && previousClaim.producer_run_id === work.run_id && sameSessionLineage(work.member, actor, project)
         : review?.previous_run_id === (original?.review_read_grant?.previous_run_id ?? work.run_id)
-          && (!original?.review_read_grant || original.review_read_grant.producer_run_id === work.run_id)
-          && sameIdentity(work.member, actor) && work.control_epoch === project.control_epoch)
+          && (original?.review_read_grant
+            ? original.review_read_grant.producer_run_id === work.run_id && sameSessionLineage(work.member, actor, project)
+            : sameIdentity(work.member, actor) && work.control_epoch === project.control_epoch))
       && failed?.result === 'fail' && text(failed.evidence)
       && failed.version === artifact.version && failed.run_id === review?.run_id && review?.pull && review.purpose === 'review'
       && review.state === 'completed' && review.control_epoch === project.control_epoch

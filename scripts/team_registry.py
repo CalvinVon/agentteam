@@ -228,8 +228,9 @@ def launch(path, records, parent, args):
     if fields["tab"]:
         labels += ["--label", f"herdr.tab={fields['tab']}"]
     name = args.name or f"agentteam-{args.launch[:12]}"
+    # Keep the identity tree for validation, while preventing a Lead restart from killing fixed seats.
     command = ["hc", "run", "--bg", "--json", "--name", name, "--cwd", args.cwd,
-               "--parent", parent, "--no-notify", *labels, "--", *args.program]
+               "--parent", parent, "--outlive-parent", "--no-notify", *labels, "--", *args.program]
     pending["launch_state"] = "started"
     save(path, records)
     pending["launch_started_ms"] = time.time_ns() // 1_000_000

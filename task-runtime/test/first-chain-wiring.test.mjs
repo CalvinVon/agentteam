@@ -1635,6 +1635,20 @@ async function nativeWiring(t, pull, fields = {}) {
       const result = await lifecycle.execute(command, { command, request: JSON.stringify({ ...fields,
         control_epoch: f.s.get('project', 'project').control_epoch }) }, null, null, ctx);
       assert.notEqual(result.isError, true, result.content[0].text);
+      if (['claim', 'deliver', 'review'].includes(command)) {
+        const text = result.content[0].text, receipt = JSON.parse(text);
+        assert.equal(receipt.task_id, fields.task_id);
+        assert.equal(receipt.revision, fields.expected_revision + 1);
+        assert.equal(receipt.current_run_id, command === 'claim' ? result.details.runs.at(-1).run_id : fields.run_id);
+        if (command === 'claim' && fields.delivery_id) assert.equal(receipt.delivery_id, fields.delivery_id);
+        if (command === 'claim' && fields.pull && receipt.state === 'review') {
+          assert.equal(receipt.review_binding.matches_request, true);
+          assert.equal(receipt.review_binding.version, result.details.artifacts.at(-1).version);
+        }
+        if (command !== 'claim') assert.equal(receipt.version, fields.version);
+        if (command === 'review') assert.equal(receipt.result, fields.result);
+        assert.ok(Buffer.byteLength(text) < 1024, `fixture ${command} receipt exceeded 1 KiB`);
+      }
       return result.details;
     };
     const prompt = text => {
@@ -1838,6 +1852,10 @@ test('TC18-PULL 扩展跨进程原作者修正合计，独评按新批次核两�
   assert.equal(actual.total, actual.items[0] + actual.items[1]);
   assert.deepEqual(final.artifacts.at(-1).remaining, []);
   const pass = { ...fields(final), version: 'v2', result: 'pass', covered: acceptance, evidence: 'v2.json: [4,7], 4+7=11; fail-v1 corrected' };
+  for (const [field, value] of [['evidence', ' '], ['result', 'passed'], ['covered', ['paraphrased']]]) {
+    await assert.rejects(qa.run('review', { ...pass, [field]: value }), new RegExp(`review\\.${field}`));
+  }
+  assert.equal((await qa.run('show', { task_id: final.task_id, run_id: finalRun.run_id })).contract_digest, final.contract.digest);
   await assert.rejects(qa.run('review', { ...pass, covered: acceptance.slice(0, 1) }), /coverage/);
   await assert.rejects(qa.run('review', { ...pass, version: 'v1' }), /stale_version/);
   const done = await qa.run('review', pass);
@@ -1881,6 +1899,14 @@ test('TC5-PULL 扩展经 CLI 发现、核准、领取、核验字节，重开核
     await assert.rejects(qa.run('show', { own_deliveries: true }), /identity/);
   }
   writeFileSync(core, source);
+  const query = { task_id: 'task', handoff: true };
+  const packet = await qa.run('show', query);
+  assert.deepEqual(packet.own_deliveries, await qa.run('show', { own_deliveries: true }));
+  assert.equal(packet.own_deliveries[0].revision, delivered.revision);
+  assert.deepEqual(packet.task, await qa.run('show', { task_id: 'task' }));
+  assert.deepEqual((await dev.run('show', query)).own_deliveries, []);
+  await assert.rejects(qa.run('show', { ...query, audit: 'inputs' }), /delivery_scope/);
+  await assert.rejects(qa.run('show', { ...query, actor: f.dev }), /delivery_scope/);
   const review = await approveAndClaim(qa);
   const run = review.runs.at(-1), item = review.artifacts.at(-1);
   assert.equal(run.pull, true);

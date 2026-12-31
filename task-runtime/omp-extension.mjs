@@ -7,6 +7,24 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { inputJournalPath, readInputJournal } from './input-journal.mjs';
 import { displayBrief } from './question-brief.mjs';
 
+// Keep the host's structured result intact. Only the text goes into the model conversation.
+function modelResult(command, task) {
+  if (command !== 'claim' && command !== 'deliver' && command !== 'review') return task;
+  const { project_id, task_id, revision, state, current_run_id, review_binding } = task;
+  const receipt = { project_id, task_id, revision, state, current_run_id };
+  if (command === 'claim') {
+    const { purpose, control_epoch, delivery_id, dependency_id, dependency_version, resolved_inputs, legacy_incomplete } = task.runs.at(-1);
+    return { ...receipt, purpose, control_epoch, delivery_id, dependency_id, dependency_version, review_binding,
+      resolved_inputs: resolved_inputs?.length ? resolved_inputs : undefined, legacy_incomplete };
+  }
+  if (command === 'deliver') {
+    const { version, output_key, sha256, remaining, legacy_incomplete } = task.artifacts.at(-1);
+    return { ...receipt, version, output_key, sha256, remaining_count: remaining.length, legacy_incomplete };
+  }
+  const { version, result, event_id } = task.reviews.at(-1);
+  return { ...receipt, version, result, event_id, notify_parent_result: task.notify_parent_result };
+}
+
 // Explicit per-session installation; no global settings or host permission changes.
 export default function taskRuntime(pi) {
   const database = process.env.HERDR_TASK_DB, project_id = process.env.HERDR_TASK_PROJECT;
@@ -277,7 +295,7 @@ export default function taskRuntime(pi) {
   };
   pi.registerTool({
     name: 'task_runtime', label: 'Persistent task',
-    description: 'Read or update the bound persistent task. claim before business tools; pass exact revision/epoch/run/delivery. This lifecycle tool remains available while paused; role checks still apply. coordinate: explicitly return execution with request.disposition="return_to_owner"; read coordination.delivery_id and let the Owner claim that coordinate_work ID. Omitting disposition only records the coordination result. 决定材料未齐时 question 只登记。原负责人读完材料并核对依据未变后，首次呈现只传 present_prepared:true、task_id、question_id、原 run_id、open_revision、question_epoch、brief_digest、scope 和已核任务 expected_revision。修订冲突须重新核对。',
+    description: 'Read or update the bound persistent task. claim before business tools; pass exact revision/epoch/run/delivery. claim/deliver/review return receipts. Use show with task_id for details, add run_id for the contract snapshot. review requires evidence text, result pass/fail/partial and covered as exact acceptance strings. This lifecycle tool remains available while paused; role checks still apply. coordinate: explicitly return execution with request.disposition="return_to_owner"; read coordination.delivery_id and let the Owner claim that coordinate_work ID. Omitting disposition only records the coordination result. 决定材料未齐时 question 只登记。原负责人读完材料并核对依据未变后，首次呈现只传 present_prepared:true、task_id、question_id、原 run_id、open_revision、question_epoch、brief_digest、scope 和已核任务 expected_revision。修订冲突须重新核对。',
     parameters: z.object({ command: z.enum(['show', 'research-request', 'research-run', 'research-review', 'board-update', 'board-check', 'board-grant', 'board-ack', 'discuss', 'subscribe', 'swarm-open', 'swarm-integrate', 'swarm-cancel', 'context', 'backup', 'claim', 'deliver', 'review', 'constraint', 'pause', 'resume', 'cancel', 'enable', 'disable', 'activate', 'restore-parent', 'handoff', 'rebind', 'capability', 'recover', 'operation', 'coverage', 'input-await', 'input-approve', 'result-confirm', 'wait', 'satisfy', 'coordinate', 'progress', 'end', 'create', 'redeliver', 'question', 'issue-observe', 'issue-create', 'issue-update', 'issue-list', 'issue-show', 'graph-set', 'replan', 'decision-submit', 'decision-consume', 'exception-list', 'assign']), request: z.string().describe('JSON object. research-request 传 topic、question、expected_revision:0、control_epoch，成员另传本人 task_id 和 run_id。总监 show {"research":true} 查额度后 research-run 传 topic、expected_revision、budget_revision、control_epoch、sources 编号数组、tokens、seconds、cost_minor（美分）。research-review 传 topic、expected_revision、control_epoch、run_id、result (accept/reject)、evidence。show 传 research:true 和 keyword 查已采纳结论。') }),
     async execute(_id, params, signal, _onUpdate, ctx) {
       try {
@@ -372,7 +390,7 @@ export default function taskRuntime(pi) {
             }
           }
         }
-        return { content: [{ type: 'text', text: JSON.stringify(value) }], details: value };
+        return { content: [{ type: 'text', text: JSON.stringify(modelResult(params.command, value)) }], details: value };
       } catch (error) {
         return { content: [{ type: 'text', text: error.message }], isError: true };
       }

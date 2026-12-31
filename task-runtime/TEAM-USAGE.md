@@ -2,8 +2,11 @@
 
 在已绑定项目的 PM、研发和 QA 会话中，直接要求当前助手使用内置工具 `task_runtime`。从创建到最终刷新都用这个工具，领取时无需先打开 shell。宿主根据当前会话确定项目和成员身份。各角色在自己的终端完成自己的操作。
 
+`claim`、`deliver`、`review` 在对话中返回本次操作的回执。领取后沿用 `current_run_id` 和新 `revision`，有上游输入时核对 `resolved_inputs`，主动领取评审时核对 `review_binding`。需要验收条款或历史时用 `show` 传 `task_id`，核对某次运行的合同快照时再加 `run_id`。查询受原有角色权限限制。
+
 普通讨论和点名不唤醒模型，也不能用于领取任务。交接按任务原单定向投递，评审交独立 QA，退修交原执行人，依赖满足交回等待人。忙时保留原单，恢复后再核对。受管 RPC 无可用通道时暂停，不改走 Core 文本。宿主收件、本人领取、同版独验与父级签收分别记录。离线恢复后用本人 `show` 核对任务，符合主动领取条件时可用 `show` 的 `own_deliveries` 查自己的原单。结果未知先查原单，不重发。
 
+已知任务号的原生成员可用一次 `show {"task_id":"原号","handoff":true}` 在同一快照读取 `task` 和本任务的 `own_deliveries`。看不到本人原交接时不要领取。首次工作按建单要求办理，无需交接号。仅查自己的收件列表仍用 `show {"own_deliveries":true}`。
 ## 私有 offline 项目看板
 
 在 `task_runtime` 或 `node task-runtime/cli.mjs <命令> --db <私库>` 使用当前项目身份。`show` 传 `{"board":true}` 获得按需快照，可按 `owner`、`task_id` 或已有 `stage_id` 筛选，下一页传 `offset`。每页最多 20 项。`steps: null` 表示暂无公开步骤。只读查询不确认结果。

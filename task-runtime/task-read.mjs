@@ -22,12 +22,53 @@ export function readIssues(store, project, command, input) {
   return { ...page, issues: page.issues.map(row => ({cursor: row.cursor, ...summary(row)})) };
 }
 
+function inbox(store, project, actor, input, taskId) {
+  store.approvalBinding(project, actor, input);
+  requireThat(!project.member_holds?.some(row => sameIdentity(row.member, actor)), 'topology_mismatch');
+  const rows = [];
+  const deliveries = store.db.prepare(`SELECT body FROM records WHERE kind='delivery'
+    AND json_extract(body,'$.project_id')=? AND json_extract(body,'$.state') IN ('queued','claimed')
+    AND (? IS NULL OR json_extract(body,'$.task_id')=?) ORDER BY id`);
+  for (const { body } of deliveries.iterate(project.project_id, taskId ?? null, taskId ?? null)) {
+    const d = JSON.parse(body);
+    const retry = d.action === 'review' && d.state === 'claimed';
+    if (!retry && d.state !== 'queued' || !['review', 'repair', 'dependency_resolved', 'coordinate_work', 'graph_input'].includes(d.action)
+      || !sameIdentity(d.rebound_recipient ?? d.recipient, actor)) continue;
+    const task = store.get('task', d.task_id);
+    try {
+      if (!store.pullCurrent(project, task, d, actor)) continue;
+    } catch (error) {
+      if (['artifact_changed', 'artifact_unverified', 'artifact_scope', 'artifact_binding', 'question_material', 'graph_dependency'].includes(error.code)) continue;
+      throw error;
+    }
+    rows.push({ task_id: d.task_id, delivery_id: d.delivery_id, action: d.action, version: d.version, state: d.state,
+      revision: task.revision, control_epoch: project.control_epoch, ...(task.line ? { line: task.line } : {}),
+      ...(retry ? { resume_run_id: d.run_id } : {}) });
+  }
+  return rows;
+}
 function projectSummary({ project_id, team_id, revision, control_epoch, paused, enabled, mode, members, lines, designer }) {
   return { project_id, team_id, revision, control_epoch, paused, enabled, mode, ...(lines ? { lines } : {}),
     ...(designer ? { designer } : {}), members: members.map(({address,role,line}) => ({address,role,...(line ? { line } : {})})) };
 }
 
 export function readTask(store, project, command, input) {
+  if (Object.hasOwn(input, 'handoff')) {
+    const { handoff, task_id, ...identity } = input;
+    const allowed = ['project_id', 'actor', 'operation_id', 'control_epoch', 'native_session_id', 'native_pid'];
+    requireThat(command === 'show' && handoff === true && typeof task_id === 'string' && task_id.trim()
+      && Object.keys(identity).every(key => allowed.includes(key)), 'delivery_scope');
+    store.db.exec('BEGIN');
+    try {
+      const current = store.get('project', project.project_id);
+      requireThat(current.control_epoch === project.control_epoch && (input.control_epoch === undefined
+        || input.control_epoch === current.control_epoch), 'epoch_conflict');
+      const actor = store.member(current, input.actor);
+      const own_deliveries = inbox(store, current, actor, input, task_id);
+      const task = readTask(store, current, 'show', { ...identity, task_id });
+      return { task, own_deliveries };
+    } finally { store.db.exec('ROLLBACK'); }
+  }
   if (['discussion', 'relations', 'swarm', 'lead'].some(k => Object.hasOwn(input, k))) {
     requireThat(command === 'show' && input.project_id === project.project_id, 'collaboration_scope');
     if (Object.hasOwn(input, 'discussion') || Object.hasOwn(input, 'relations')) return readDiscussion(store, input);
@@ -63,25 +104,7 @@ export function readTask(store, project, command, input) {
   if (Object.hasOwn(input, 'own_deliveries')) {
     const allowed = ['own_deliveries', 'project_id', 'actor', 'operation_id', 'native_session_id', 'native_pid', 'control_epoch'];
     requireThat(command === 'show' && input.own_deliveries === true && Object.keys(input).every(key => allowed.includes(key)), 'delivery_scope');
-    store.approvalBinding(project, actor, input);
-    requireThat(!project.member_holds?.some(row => sameIdentity(row.member, actor)), 'topology_mismatch');
-    const rows = [];
-    for (const d of store.all('delivery')) {
-      const retry = d.action === 'review' && d.state === 'claimed';
-      if (d.project_id !== project.project_id || !retry && d.state !== 'queued' || !['review', 'repair', 'dependency_resolved', 'coordinate_work', 'graph_input'].includes(d.action)
-        || !sameIdentity(d.rebound_recipient ?? d.recipient, actor)) continue;
-      const task = store.get('task', d.task_id);
-      try {
-        if (!store.pullCurrent(project, task, d, actor)) continue;
-      } catch (error) {
-        if (['artifact_changed', 'artifact_unverified', 'artifact_scope', 'artifact_binding', 'question_material', 'graph_dependency'].includes(error.code)) continue;
-        throw error;
-      }
-      rows.push({ task_id: d.task_id, delivery_id: d.delivery_id, action: d.action, version: d.version, state: d.state,
-        revision: task.revision, control_epoch: project.control_epoch, ...(task.line ? { line: task.line } : {}),
-        ...(retry ? { resume_run_id: d.run_id } : {}) });
-    }
-    return rows;
+    return inbox(store, project, actor, input);
   }
   const id = input.task_id ?? input.packet?.task_id;
   if (input.packet) requireThat(input.packet.project_id === project.project_id && id === input.packet.task_id, 'packet_scope');

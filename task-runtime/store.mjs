@@ -2641,7 +2641,10 @@ export class TaskStore {
         requireThat(artifact.contract_digest === run.contract_digest, 'artifact_binding');
         verifyArtifact(t, artifact);
       }
-      requireThat(text(i.evidence) && ['pass', 'fail', 'partial'].includes(i.result) && Array.isArray(i.covered) && i.covered.every(c => t.acceptance.includes(c)), 'evidence');
+      requireThat(text(i.evidence), 'evidence', 'review.evidence must be a non-empty string');
+      requireThat(['pass', 'fail', 'partial'].includes(i.result), 'evidence', 'review.result must be pass, fail or partial');
+      requireThat(Array.isArray(i.covered) && i.covered.every(c => t.acceptance.includes(c)), 'evidence',
+        'review.covered must be an array of exact strings from task.acceptance');
       requireThat(i.result !== 'pass' || (t.acceptance.every(c => i.covered.includes(c)) && artifact.remaining.length === 0), 'coverage');
       const notifyParent = i.result === 'pass' && t.notify_parent_result === true;
       t.reviews.push({ version: i.version, evidence: i.evidence, result: i.result, covered: i.covered, reviewer: actor, run_id: run.run_id,

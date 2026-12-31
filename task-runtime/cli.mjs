@@ -63,7 +63,7 @@ try {
     && (command === 'show' || !Object.hasOwn(input, 'board')), 'board_scope');
   if (collaboration) requireThat(project?.mode === 'offline' && !board && !input.rpc_session && !input.creation_ref && !input.file_output_key
     && (!view || command === 'show'), 'collaboration_scope');
-  const ownDeliveries = Object.hasOwn(input, 'own_deliveries');
+  const ownDeliveries = Object.hasOwn(input, 'own_deliveries') || Object.hasOwn(input, 'handoff');
   if (ownDeliveries) requireThat(command === 'show' && !Object.hasOwn(input, 'actor') && !input.rpc_session, 'delivery_scope');
   if (Object.hasOwn(input, 'pull')) requireThat(['input-await', 'claim'].includes(command), 'delivery_scope');
   const pullCall = ownDeliveries || input.pull === true

@@ -165,6 +165,7 @@ function localTeam(t, confirmation = false, lines = 1, design = false) {
   writeFileSync(join(f.base, 'hc'), `#!${process.execPath}\nconst [cmd, addr] = process.argv.slice(2);
 const hosts = ${JSON.stringify(hosts)}, fs = require('node:fs'), busy = ${JSON.stringify(join(f.base, 'busy'))};
 if (fs.existsSync(busy)) hosts[fs.readFileSync(busy, 'utf8')].status.state = 'working';
+if (process.env.HC_CALL_LOG) fs.appendFileSync(process.env.HC_CALL_LOG, cmd + ' ' + (addr ?? '') + '\\n');
 if (cmd === 'events') {
   if (!process.argv.includes(fs.readFileSync(busy, 'utf8'))) process.exit(2);
   fs.unlinkSync(busy); console.log(JSON.stringify({type:'status'}));
@@ -227,6 +228,21 @@ console.log(process.env.LEAD_STATUS);`, { mode: 0o700 });
   assert.equal(f.run('--step', 'job').notice, 'requested');
   assert.deepEqual(new Set(readFileSync(log, 'utf8').trim().split('\n')), new Set(['lead status --lead alma:fixture --json']));
   assert.deepEqual(f.store.get('project', 'demo').members, f.project.members);
+});
+
+test('progress and single-task dispatch avoid unrelated host inspection', t => {
+  const f = localTeam(t);
+  f.create();
+  const log = join(f.base, 'hc-calls');
+  f.env.HC_CALL_LOG = log;
+
+  assert.equal(f.run('--progress', 'job').state, 'ready');
+  assert.equal(existsSync(log), false);
+
+  assert.equal(f.run('--step', 'job').notice, 'requested');
+  const calls = readFileSync(log, 'utf8').trim().split('\n');
+  assert.equal(calls.some(call => call === 'get tester'), false);
+  assert.equal(calls.filter(call => call === 'get developer').length, 2);
 });
 
 test('seats cannot create a nested team even in a fresh repository', t => {
@@ -353,7 +369,7 @@ test('parallel lines keep disjoint work, reservations, summary and private QA in
   assert.deepEqual(f.inbox(qa).map(d => d.task_id), ['a']);
   assert.deepEqual(f.inbox(qb).map(d => d.task_id), ['b']);
   call(qa, 'native', { kind: 'session_shutdown' });
-  assert.match(f.invoke(entry, '--step', 'a').stderr, /本线成员离线/);
+  assert.match(f.invoke(entry, '--step', 'a').stderr, /本人原生通道不可用/);
   assert.equal(f.run('--step', 'b').role, 'tester');
   const notice = readdirSync(f.state).find(s => s.endsWith('.manual'));
   assert.deepEqual(JSON.parse(readFileSync(join(f.state, notice))).member, qb);

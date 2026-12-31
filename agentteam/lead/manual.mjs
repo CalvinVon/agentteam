@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, unlinkSync, watch, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { check, root } from './install.mjs';
-import { hc, projectCommand, projectFor, save } from './project.mjs';
+import { hc, projectContext, projectFor, save } from './project.mjs';
 
 const { TaskStore, sameIdentity, sameSessionLineage, validFixedRoster } = await import(join(root, 'task-runtime/store.mjs'));
 const { CoreHost } = await import(join(root, 'task-runtime/hosts.mjs'));
@@ -64,7 +64,7 @@ export async function manual(action, id, goal, requestedLine, design = false) {
   // Alma stops a silent tool after 600 s. Yield a resumable result before the host cuts the stream.
   const follow = action === '--run';
   const deadline = Date.now() + (follow ? (process.stdout.isTTY ? 30 : 8) : 1) * 60000;
-  const ctx = projectFor(), view = await projectCommand('--status');
+  const ctx = projectFor(), view = projectContext(ctx);
   check(view.mode === 'live' && !view.enabled && !view.paused, '请先核对原项目编制及人工派发状态。');
   if (goal !== undefined && !research) check(requestedLine === undefined ? view.lines === 1 : requestedLine <= view.lines,
     `请用 --line 指定项目中已有的线号（1 至 ${view.lines}）。`);
@@ -107,8 +107,6 @@ export async function manual(action, id, goal, requestedLine, design = false) {
     }
     const line = task()?.line ?? requestedLine, needsDesigner = task()?.design ?? design;
     check(!needsDesigner || project.designer, '尚未授权共享设计师。');
-    check(view.roles.every(m => m.connected || m.role !== 'pm' && (research || (m.role === 'designer' ? !needsDesigner
-      : needsDesigner && m.role === 'developer' || m.line && m.line !== line))), '总监或本线成员离线，请核对原席位。');
     const controlsChanged = () => {
       const p = store.get('project', ctx.project_id);
       return p.revision !== project.revision || p.control_epoch !== project.control_epoch || p.enabled || p.paused;

@@ -112,6 +112,23 @@ async function snapshot(ctx) {
   } finally { store.close(); }
 }
 
+export function projectContext(ctx) {
+  if (!privatePath(ctx.state, true)) return { state: 'uninitialized' };
+  if (!privatePath(ctx.db) || existsSync(join(ctx.state, 'launch.json'))) {
+    return { state: 'reconciliation_required', reason: '启动尚未完成，请核对原回执，不要重复创建。' };
+  }
+  const store = TaskStore.openExisting(ctx.db);
+  try {
+    store.db.exec('PRAGMA query_only=ON; BEGIN');
+    const project = inspectProject(ctx, store);
+    const { mode, revision, control_epoch, enabled, paused, lines = 1 } = project;
+    const result = { mode, revision, control_epoch, enabled, paused, lines };
+    if (project.designer) result.designer = true;
+    if (store.get('research-budget', ctx.project_id)) result.research = researchStatus(store, project);
+    return result;
+  } finally { store.close(); }
+}
+
 export function seatCommand(ctx, dir, { role, line }, session, parent, file, lines) {
   const seat = role === 'pm' ? `你是全项目技术总监兼 PM，统一架构、接口、分线、跨线依赖和最终汇总。共 ${lines} 条线。`
     : role === 'designer' ? '你是全项目唯一共享设计师，按本次设计任务指定的验收线交付。'

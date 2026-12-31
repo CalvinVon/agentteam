@@ -541,6 +541,15 @@ test('expand-lines resumes interrupted launch and binding on the original contro
   assert.deepEqual(project().members.map(m => m.address), ['pm', 'developer-1-resumed', 'tester-1', 'developer-2', 'tester-2-resumed']);
   const survivors = project().members.slice(1);
   save(join(base, 'pm'), { ...read(join(base, 'pm')), state: 'finished', exit_code: 0 });
+  for (const member of survivors.slice(0, 3)) {
+    const file = join(base, member.address);
+    save(file, { ...read(file), parent: null });
+  }
+  const detached = join(base, 'tester-1'), valid = read(detached);
+  save(detached, { ...valid, labels: { ...valid.labels, 'agentteam.launch': 'wrong' } });
+  await assert.rejects(run('--recover'), /退出证明缺失/);
+  assert.equal(existsSync(launch), false);
+  save(detached, valid);
   const legacyPath = join(base, 'tester-1'), original = read(legacyPath);
   save(legacyPath, { ...original, labels: { ...original.labels, 'agentteam.retain': undefined } });
   await assert.rejects(run('--recover'), /旧版/);

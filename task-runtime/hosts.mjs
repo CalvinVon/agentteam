@@ -1,9 +1,29 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { coreContinuationHold, requireThat, sameIdentity, validFixedRoster } from './store.mjs';
-import { createReadStream, realpathSync } from 'node:fs';
+import { createReadStream, realpathSync, readFileSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 const exec = promisify(execFile);
+
+// Herdr clears parent on keep-children. Only the original bound launch can prove the missing link.
+function detachedLaunch(store, project, member, target) {
+  const { parent, project_id } = project;
+  const launch = target.labels?.['agentteam.launch'];
+  if (!launch || ![parent.core_id, parent.address].every(id => /^[\w-]+$/.test(id))) return false;
+  const path = resolve(store.path, '../../..', parent.core_id, `${parent.address}.json`);
+  const records = JSON.parse(readFileSync(path, 'utf8'));
+  const matches = records.filter(r => r.phase === 'bound' && r.address === member.address);
+  const [r] = matches, controller = store.get('native', `${project_id}:${parent.address}`);
+  const db = statSync(store.path), identity = r?.child_identity;
+  return matches.length === 1 && sameIdentity(controller?.member, parent) && controller.pid === r.parent_pid
+    && r.project_id === project_id && r.db_identity?.[0] === db.dev && r.db_identity[1] === db.ino
+    && r.creator === parent.address && r.parent_session === parent.session_id && r.parent_created_ms === parent.created_ms
+    && r.session_id === member.session_id && r.created_ms === member.created_ms && r.retention === 'keep'
+    && r.launch === launch && r.launch_state === 'returned' && r.launch_receipt?.address === member.address
+    && identity?.core_id === parent.core_id && identity.project_id === project_id && identity.parent === parent.address
+    && identity.parent_created_ms === parent.created_ms && identity.address === member.address && identity.created_ms === member.created_ms;
+}
 
 export class CoreHost {
   constructor(store) { this.store = store; }
@@ -38,7 +58,8 @@ export class CoreHost {
     const linked = !child || target.parent === project.parent.address || inherited;
     const base = endpoint && linked && parent.state === 'live';
     const valid = base && (nativeValid || rpcValid);
-    const waiting = independent && linked && parent.state === 'finished';
+    const waiting = independent && parent.state === 'finished' && (linked
+      || target.parent === null && validFixedRoster(project) && detachedLaunch(this.store, project, member, target));
     return { valid: !!valid, terminal_valid: !!(base && (target.status?.app === member.harness || managed)),
       ...(waiting ? { retained: { member, pid: native.pid, parent: target.parent, compatible: target.labels?.['agentteam.retain'] === '1' } } : {}),
       session_identity: nativeValid || rpcValid ? 'confirmed' : 'unknown', transport: rpcValid ? 'rpc' : nativeValid ? 'native' : null,
